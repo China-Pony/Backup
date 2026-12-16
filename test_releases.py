@@ -78,3 +78,50 @@ class RescueTests(ReleaseFixture):
         with self.assertRaises(ValueError):
             self.apply(p)
         self.job('backup',preview=p['id'],confirm=p['id'],safety=p['id'])
+
+class PolicyTests(ReleaseFixture):
+    def test_excluded_mirror(self):
+        self.apply()
+        self.select('mirror')
+        del self.phone.files[self.chat]
+        self.phone.files[self.camera]=b'far too big'
+        rules=dict(patterns=['微信','*.tmp'],max=9)
+        self.job('ruleTest',rules=rules)
+        self.assertEqual(len(self.c.reports['ruleTest']['rows']),1)
+        self.c.api(dict(op='setRules',rules=rules))
+        self.assertFalse(self.scan()['actions'])
+        self.phone.files['DCIM/new.JPG']=b'test'
+        self.apply()
+        self.assertEqual((self.live/self.camera).read_bytes(),b'original')
+        self.assertEqual((self.live/self.chat).read_bytes(),b'chat')
+        self.assertEqual((self.live/'DCIM/new.JPG').read_bytes(),b'test')
+
+    def test_profiles(self):
+        self.apply()
+        self.select('append',['DCIM'])
+        key=self.c.api(dict(op='savePhone',name='测试'))['profiles'][0]['key']
+        data=self.c.api(dict(op='exportPolicy'))
+        self.assertNotIn('destination',data)
+        self.select('mirror')
+        with patch.object(b,'connect',return_value='other'),self.assertRaises(ValueError):
+            self.c.api(dict(op='usePhone',key=key))
+        state=self.c.api(dict(op='usePhone',key=key))
+        self.assertEqual(state['roots'],['DCIM'])
+        self.assertFalse(state['automatic'])
+        self.assertFalse(self.c.api(dict(op='forgetPhone',key=key))['profiles'])
+        with self.assertRaises(ValueError):
+            self.c.api(dict(op='importPolicy',options=dict(data,autoDevice='bad')))
+        self.select('mirror')
+        self.assertEqual(self.c.api(dict(op='importPolicy',options=data))['mode'],'append')
+
+    def test_patrol(self):
+        self.apply()
+        (self.live/self.chat).write_bytes(b'fail')
+        self.c.api(dict(op='patrol',days=7))
+        self.c.trigger_patrol()
+        self.c.worker.join(5)
+        self.assertEqual(self.c.reports['audit']['issues'][0][0],self.chat)
+        previous=self.c.worker
+        self.c.next_patrol=0
+        self.c.trigger_patrol()
+        self.assertIs(self.c.worker,previous)

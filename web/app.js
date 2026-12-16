@@ -651,6 +651,30 @@ document.addEventListener('input',e=>{
     photoTimeout=setTimeout(drawPhotos,220)
   }
 })
+function policyPanel() {
+  showDialog('备份策略',`<p>策略文件只包含所选手机目录、排除规则、校验和备份模式。导入或更换方案会关闭自动备份。</p>
+    <div class="actions">${button('rulesPanel','排除规则','primary')}${button('exportPolicy','导出策略')}</div>
+    <div class="searchbar space"><input type="file" id="policyFile" accept=".json" aria-label="策略文件">${button('importPolicy','导入策略')}</div>
+    <h3>设备方案</h3><p>保存当前设置和目标磁盘，每部手机保留一套。再次保存将更新该手机的方案。</p>
+    <div class="searchbar"><input id="phoneName" maxlength="40" placeholder="设备名称">${button('savePhone','保存当前手机')}</div>
+    ${state.profiles.map((p,i)=>`<div class="entry"><div class="grow">${esc(p.name)} · ${p.connected?'已连接':'未连接'}<br><small>${esc(p.path)}</small></div>${button('usePhone','应用','secondary','',`data-i="${i}" ${p.connected?'':'disabled'}`)}${button('forgetPhone','移除方案','link','',`data-i="${i}"`)}</div>`).join('')}
+    <h3>定期巡检</h3><p>运行期间空闲时全面核验当前备份。无巡检记录会尽快开始。异常可在工具中查看。</p>
+    <div class="actions">${selectList('patrolDays','巡检周期',[0,7,30,90].map(n=>[n,n?'每 '+n+' 天':'关闭']),state.patrol)}${button('patrol','保存周期')}</div>`)
+}
+function rulesPanel(r=state.rules) {
+  showDialog('排除规则',`<p>每行一条，匹配文件名、目录名或手机相对路径，忽略大小写。* 匹配任意字符，? 匹配单个字符。</p>
+    <textarea id="patterns" aria-label="排除列表" rows="5" placeholder="*.tmp&#10;DCIM/Cache&#10;Screenshots">${esc(r.patterns.join('\n'))}</textarea>
+    <p>仅包含此大小范围内的文件，单位为字节，0 表示不限。</p>
+    <div class="searchbar"><input id="ruleMin" aria-label="最小字节数" type="number" min="0" value="${r.min}">至<input id="ruleMax" aria-label="最大字节数" type="number" min="0" value="${r.max}"></div>
+    <p>镜像时保留被排除的本地文件。保存后会关闭自动备份。</p>
+    <div class="actions">${button('ruleTest','预览排除项')}${button('setRules','保存规则','primary')}</div>`)
+}
+async function ruleResult(){
+  const r=await call('report',{kind:'ruleTest',id:state.ruleTest})
+  reportData=r
+  showDialog('共 '+num(r.total)+' 项，排除 '+num(r.rows.length)+' 项',itemTable(r.rows)+button('editRules','返回编辑'))
+  displayItems()
+}
 function preferences() {
   showDialog('传输与通知',`<div class="between space"><b>手机传输限速</b>${selectList('speedCap','手机传输限速',[0,5,10,20,40,80].map(n=>[n,n?n+' MB/s':'不限速']),state.limit)}</div>
     <p class="sub">仅限制备份接收数据的平均速度。本地校验和复制仍按原速运行。</p>
@@ -658,7 +682,7 @@ function preferences() {
     <p>备份完成、USB 中断、任务失败或检测到磁盘风险时提醒。Windows 通知设置可能影响显示。开启并保存后会发送测试通知。</p>
     <div class="actions">${button('close','取消')}${button('savePrefs','保存设置','primary')}</div>`)
 }
-const taskNames={backup:'手动备份',auto:'自动备份',scan:'扫描',space:'空间检查',stats:'统计',album:'相册',power:'关机',alert:'通知',health:'硬盘健康',refresh:'刷新',test:'测速',repair:'修复',audit:'完整性检查',verify:'校验',restore:'恢复',migrate:'复制迁移',compare:'比较',duplicates:'重复检查',omissions:'遗漏检查',versions:'历史版本',purge:'清理回收区',recoverVersions:'恢复版本',install:'安装工具'}
+const taskNames={ruleTest:'规则预览',rescue:'恢复核验',applyRescue:'灾难恢复',backup:'手动备份',auto:'自动备份',scan:'扫描',space:'空间检查',stats:'统计',album:'相册',power:'关机',alert:'通知',health:'硬盘健康',refresh:'刷新',test:'测速',repair:'修复',audit:'完整性检查',verify:'校验',restore:'恢复',migrate:'复制迁移',compare:'比较',duplicates:'重复检查',omissions:'遗漏检查',versions:'历史版本',purge:'清理回收区',recoverVersions:'恢复版本',install:'安装工具'}
 async function taskHistory() {
   reportData=await call('tasks')
   const labels={success:'完成',error:'失败',stopped:'已取消',warning:'警告',info:'提示'}
@@ -695,6 +719,7 @@ function tools() {
  ${toolRow('photo', '原图与元数据', '查看文件格式和拍摄信息的保留范围。', button('original', '了解详情', 'link', 'more'))}
 </section>
 <section class="panel"><h2>传输与计划</h2>
+ ${toolRow('shield','备份策略与手机方案','排除规则、设备切换、定期巡检与导入导出。',button('policyPanel','管理策略','secondary','',disabled()))}
  ${toolRow('speed','传输与通知',(s.limit?s.limit+' MB/s':'不限速')+' · Windows 通知'+(s.alerts?'已开启':'已关闭'),button('prefs','设置','secondary','',disabled()))}
  ${toolRow('refresh','自动备份与提醒',s.autoNote || '助手页面打开时生效，仅使用只增不删。',`<div class="actions">${button('autoSettings','计划与提醒','link','',disabled())}${autoSwitch()}</div>`)}
  ${toolRow('speed', '照片传输测速', '抽样测量手机读取、USB 传输和硬盘写入。测试文件不会计入备份。', button('test', '开始测速', 'secondary', '', disabled() || (!state.paused ? '' : 'disabled')))}
@@ -767,7 +792,7 @@ let reportData, currentItems, reportOffset, shownItems
 function downloadReport() {
   const link = document.createElement('a')
   link.href = URL.createObjectURL(new Blob([JSON.stringify(reportData,null,2)], {type:'application/json'}))
-  link.download = reportData.rows && !reportData.locations?'任务日志.json':reportData.locations?'空间检查报告.json':reportData.local?'相册统计.json':reportData.groups ? '重复文件报告.json' : reportData.items ? '备份变更预览.json' : '备份检查报告.json'
+  link.download = reportData.roots?'备份策略.json':reportData.rows && !reportData.locations?'任务日志.json':reportData.locations?'空间检查报告.json':reportData.local?'相册统计.json':reportData.groups ? '重复文件报告.json' : reportData.items ? '备份变更预览.json' : '备份检查报告.json'
   link.click()
   setTimeout(()=>URL.revokeObjectURL(link.href),1000)
 }
@@ -1161,6 +1186,34 @@ async function handle(act, i) {
     case 'dismiss':
       hiddenMessage=JSON.stringify([state.job?.kind,state.job?.message,state.job?.status])
       return paint()
+    case 'policyPanel': return policyPanel()
+    case 'rulesPanel': return rulesPanel()
+    case 'editRules': return rulesPanel(reportData.rules)
+    case 'exportPolicy':
+      reportData=await call(act)
+      return downloadReport()
+    case 'importPolicy': {
+      const file=$('#policyFile').files[0]
+      if(!file||file.size>2000000) throw Error('请选择小于 2 MB 的策略文件。')
+      await action(act,{options:JSON.parse(await file.text())})
+      close()
+      return toast('策略已导入，请核对范围和备份模式。')
+    }
+    case 'setRules': case 'ruleTest': {
+      const rules={patterns:$('#patterns').value.split('\n').map(p=>p.trim()).filter(Boolean),min:+$('#ruleMin').value,max:+$('#ruleMax').value}
+      if(act==='ruleTest'){
+        close()
+        return runReport(act,ruleResult,{rules})
+      }
+      await action(act,{rules})
+      close()
+      return toast('已保存规则。')
+    }
+    case 'savePhone': case 'forgetPhone': case 'usePhone': case 'patrol':
+      await action(act,{key:state.profiles[i]?.key,name:$('#phoneName').value,days:+$('#patrolDays').value})
+      if(act==='usePhone'){close();return toast('已切换设备方案。')}
+      policyPanel()
+      return toast('已保存。')
     case 'rescuePanel': return rescuePanel()
     case 'resRefresh': return rescuePanel($('#resRoot').value)
     case 'resCheck': {

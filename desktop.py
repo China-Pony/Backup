@@ -22,6 +22,7 @@ import maintenance
 import migration
 import versions
 import disaster
+import policies
 import reuse
 import folder_store as files
 import platform_tools
@@ -163,6 +164,8 @@ class Controller:
         self.auto_device = pref.get('autoDevice') if self.volume else None
         self.auto_seen = False
         self.next_auto = 0
+        self.profiles=pref.get('profiles',{})
+        self.next_patrol=0
         self.activity = pref.get('activity',{})
         self.history = task_tools.History(self.settings.with_name('tasks.json'))
         self.power = task_tools.Countdown()
@@ -183,6 +186,7 @@ class Controller:
         self.last_ping = self.last_detail = 0
         self.connected = None
         self.state = dict(**self.location_fields(), sources=b.ROOTS.split(), connection='checking',
+                          rules=policies.rules(pref.get('rules',{})),patrol=pref.get('patrol',0),
                           mode='mirror' if pref.get('mode') == 'mirror' else 'append',
                           phone={}, paused=False,
                           roots=pref.get('roots',b.ROOTS.split()), allFiles=pref.get('allFiles',False),
@@ -205,6 +209,7 @@ class Controller:
         prefs = {key: self.state[key] for key in ('roots', 'allFiles', 'check', 'mode', 'destination')}
         prefs.update(destinationVolume=self.volume, autoDevice=self.auto_device,activity=self.activity)
         prefs.update({k:self.state[k] for k in ('interval','batteryMin','chargingOnly','remind','alerts','limit')})
+        prefs.update(profiles=self.profiles,rules=self.state['rules'],patrol=self.state['patrol'])
         prefs.update(changes)
         self.settings.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.settings.with_suffix('.tmp')
@@ -228,7 +233,7 @@ class Controller:
             info['error'] = str(exc)
         return info
 
-    def switch_destination(self, data):
+    def switch_destination(self, data, options=None):
         root = destinations.backup_root(destinations.parse(data.get('path')), files.LIVE, files.BIN)
         b.check(isinstance(data.get('volume'), str), '请先检查目标磁盘。')
         identity = destinations.check(root, data['volume'])
@@ -245,7 +250,8 @@ class Controller:
             finally:
                 b.ROOT = previous
         destinations.check(root, identity)
-        self.write_settings(destination=str(root), destinationVolume=identity, autoDevice=None)
+        self.write_settings(destination=str(root), destinationVolume=identity, autoDevice=None, **(options or {}))
+        self.update(**(options or {}))
         self.auto_device = None
         self.reports.clear()
         self.last_health = 0
@@ -301,7 +307,9 @@ class Controller:
                         if job['remaining'] is None:
                             job['speed'] = 0
             remaining = max(0,int(self.power.deadline-time.monotonic()+.999)) if self.power.deadline else 120
-            return dict(self.state, busy=self.busy, job=job, armed=self.armed,
+            profiles=[dict(key=k,name=p['name'],path=p['path'],connected=k==self.connected and self.state['connection']=='online')
+                      for k,p in self.profiles.items()]
+            return dict(self.state, profiles=profiles,busy=self.busy, job=job, armed=self.armed,
                         countdown=remaining if self.power.pending else None, logError=self.history.error)
 
     def factors(self):
@@ -499,6 +507,22 @@ class Controller:
                 self.preview = None
                 self.update(preview=None)
 
+            self.trigger_patrol()
+
+    def trigger_patrol(self):
+        days=self.state['patrol']
+        if (not days or self.busy or self.preview or self.power.pending or not self.records
+                or time.monotonic()<self.next_patrol):
+            return
+        self.next_patrol=time.monotonic()+300
+        try:
+            destinations.check(b.ROOT,self.volume)
+            last=self.activity.get(self.activity_key(),{}).get('audit',0)
+            if time.time()-last>=days*86400 and any(meta.get('native') for _,meta in self.records):
+                self.start(dict(kind='audit',scheduled=True))
+        except (ValueError,OSError):
+            return
+
     def trigger_auto(self):
         interval=self.state['interval']
         if self.auto_device!=self.connected:
@@ -526,7 +550,7 @@ class Controller:
         kind = params.get('kind')
         b.check(kind in ('refresh','scan','backup','verify','restore','test','install',
                          'audit','repair','omissions','duplicates','auto','compare','migrate',
-                         'versions','recoverVersions','purge','stats','space','album','rescue','applyRescue'), '无效任务。')
+                         'versions','recoverVersions','purge','stats','space','album','rescue','applyRescue','ruleTest'), '无效任务。')
         with self.lock:
             b.check(not self.busy, '请等待当前任务结束。')
             self.check_location(params)
@@ -633,6 +657,8 @@ class Controller:
                     self.remember('backup')
                 if status=='success' and kind in ('audit','repair') and not self.reports['audit']['quick']:
                     self.remember('audit')
+                    if params.get('scheduled') and self.reports['audit']['issues']:
+                        self.alert('定期巡检发现异常，请查看检查报告。')
                 if kind=='auto':
                     self.next_auto=time.monotonic()+self.state['interval']*3600
                     self.update(autoNote=message)
@@ -716,7 +742,7 @@ class Controller:
         rows=None
         if device:
             self.progress('phase',label='读取所选手机目录')
-            rows=b.inventory(self.state['roots'],self.state['allFiles'])
+            rows=self.inventory()
             insights.inspect_root(root,device)
         if kind=='space':
             self.progress('phase',label='核对备份盘身份和健康状态')
@@ -726,7 +752,7 @@ class Controller:
                 b.check(migration.same_disk(root,other) is False,'请选择另一块可识别的物理硬盘。')
                 locations.append((other,params['volume'],self.disk_warning(other,params['volume'])))
             result=insights.space(rows,device,locations,params.get('days',365))
-            b.check(b.connect()==device and rows==b.inventory(self.state['roots'],self.state['allFiles']),
+            b.check(b.connect()==device and rows==self.inventory(),
                     '手机或文件清单已变化，请重新检查。')
         self.progress('phase',label='统计备份与回收区占用')
         report=insights.stats(rows)
@@ -736,7 +762,17 @@ class Controller:
         self.save_report('stats',report)
         return '只读检查完成，手机原件未改动。' if kind=='space' else '统计已更新。'
 
+    def inventory(self):
+        return policies.filtered(b.inventory(self.state['roots'],self.state['allFiles']),self.state['rules'])
+
     def execute(self, kind, params):
+        if kind=='ruleTest':
+            rules=policies.rules(params['rules'])
+            self.phone()
+            rows=b.inventory(self.state['roots'],self.state['allFiles'])
+            excluded=[['排除',name,size] for name,size,_ in rows if policies.excluded(rules,name,size)]
+            self.save_report(kind,dict(rows=excluded,id=secrets.token_hex(12),rules=rules,total=len(rows)))
+            return f'共 {len(rows)} 项，排除 {len(excluded)} 项。'
         if kind=='rescue':
             device=self.phone() if params['mode']=='index' and not params.get('key') else None
             report,self.recovery=disaster.plan(params,device)
@@ -796,10 +832,10 @@ class Controller:
         if kind == 'duplicates':
             device = self.phone()
             self.progress('phase',label='扫描所选手机目录')
-            rows = b.inventory(self.state['roots'],self.state['allFiles'])
+            rows = self.inventory()
             report = reuse.duplicates(rows)
             b.check(b.connect()==device, '手机已更换，请重新检查。')
-            b.check(rows==b.inventory(self.state['roots'],self.state['allFiles']),
+            b.check(rows==self.inventory(),
                     '检查时手机文件发生变化，请重新检查。')
             report['date'] = time.strftime('%Y-%m-%d %H:%M:%S')
             self.save_report(kind,report)
@@ -855,7 +891,7 @@ class Controller:
         if kind in ('scan','test'):
             roots = self.state['roots']
             self.progress('phase', label='正在扫描手机目录')
-            rows = b.inventory(roots, self.state['allFiles'])
+            rows = self.inventory()
             if kind == 'test':
                 b.probe(rows)
                 return '样本测速完成。缓存会影响重复测试，以下为本次测量结果。'
@@ -863,7 +899,7 @@ class Controller:
                     '手机与已有备份不匹配，请换回原手机。')
             fresh = params.get('fresh') is True
             self.progress('phase', label='比较手机和电脑目录')
-            plan = files.Plan(rows, device, roots, self.state['allFiles'], self.state['mode'], fresh)
+            plan = files.Plan(rows, device, roots, self.state['allFiles'], self.state['mode'], fresh,rules=self.state['rules'])
             delta, new = plan.delta, plan.new
             summary = []
             for root in roots:
@@ -939,7 +975,7 @@ class Controller:
                     self.alert('USB 已断开，请重新连接原手机。')
                     self.update(connection='interrupted', phone={})
                 self.wait_for_phone(plan)
-                plan = files.Plan(rows, device, plan.roots, plan.all_files, plan.mode, checked=plan.checked)
+                plan = files.Plan(rows, device, plan.roots, plan.all_files, plan.mode, checked=plan.checked,rules=plan.rules)
                 if plan.mode == 'mirror':
                     b.check((plan.absent, plan.missing, plan.prune, plan.renames) == approved,
                             '镜像清单已变化，请重新扫描确认。')
@@ -954,11 +990,11 @@ class Controller:
             b.check(found == plan.device, '连接了另一部手机，已停止续传。请接回原手机后重新扫描。')
             try:
                 self.progress('phase', label='已重连，核对手机清单')
-                scan = b.inventory(plan.roots, plan.all_files)
+                scan = policies.filtered(b.inventory(plan.roots, plan.all_files),plan.rules)
             except Disconnected:
                 continue
             if plan.mode == 'mirror':
-                b.check(scan == plan.rows and files.directories(scan) == plan.dirs,
+                b.check(policies.same(scan,plan.rows) and files.directories(scan) == plan.dirs,
                         '断线期间手机目录或文件发生变化，请重新扫描确认镜像。')
             current = {r[0]: r for r in scan}
             b.check(all(current.get(r[0]) == r for r in plan.rows),
@@ -988,8 +1024,60 @@ class Controller:
         b.check(data.get('locationId', self.state['locationId']) == self.state['locationId'],
                 '保存位置已变化，请刷新页面并重新确认。')
 
+    def policy(self,data):
+        self.check_location(data)
+        b.check(not self.busy and not self.power.pending,'请先等待当前操作结束。')
+        op=data['op']
+        options=policies.portable({k:self.state[k] for k in ('roots','check','mode','rules','allFiles')})
+        if op=='exportPolicy':
+            return options
+        if op=='patrol':
+            days=data.get('days')
+            b.check(type(days)==int and days in (0,7,30,90),'无效的巡检周期。')
+            self.write_settings(patrol=days)
+            self.update(patrol=days)
+            self.next_patrol=0
+        elif op in ('savePhone','forgetPhone','usePhone'):
+            profiles=dict(self.profiles)
+            key=data.get('key')
+            if op=='savePhone':
+                key=self.phone()
+                name=data['name'].strip()
+                b.check(0<len(name)<=40,'请输入不超过 40 个字的设备名称。')
+                volume=destinations.check(b.ROOT,self.volume)
+                b.check(files.load()['device'] in (None,key) and
+                        all(m.get('device',key)==key for _,m in self.records),'当前备份属于其他设备。')
+                profiles[key]=dict(name=name,options=options,path=str(b.ROOT),volume=volume)
+            else:
+                b.check(key in profiles,'设备方案不存在。')
+                saved=profiles[key]
+                if op=='usePhone':
+                    b.check(self.phone()==key,'请连接所选方案的手机。')
+                    b.check(files.load(destinations.parse(saved['path']))['device'] in (None,key),
+                            '目标目录已关联其他手机。')
+                    self.switch_destination(saved,policies.portable(saved['options']))
+                    return self.snapshot()
+                del profiles[key]
+            self.write_settings(profiles=profiles)
+            self.profiles=profiles
+        else:
+            if op=='importPolicy':
+                options=policies.portable(data.get('options'))
+            else:
+                options['rules']=policies.rules(data.get('rules'))
+            self.write_settings(**options,autoDevice=None)
+            self.auto_device=self.preview=None
+            self.invalidate_insights()
+            self.reports.pop('duplicates',None)
+            self.reports.pop('omissions',None)
+            self.update(**options,preview=None,automatic=False,autoNote='',duplicates=None,omissions=None)
+        return self.snapshot()
+
     def api(self, data):
         op = data.get('op')
+        if op in ('exportPolicy','importPolicy','setRules','savePhone','forgetPhone','usePhone','patrol'):
+            with self.lock:
+                return self.policy(data)
         if op=='snapshots':
             with self.lock:
                 self.check_location(data)

@@ -13,6 +13,7 @@ import time
 import backup as b
 import resume
 import reuse
+import policies
 
 LIVE = '当前备份'
 BIN = '回收区'
@@ -152,7 +153,8 @@ def local_tree(root=None):
 
 
 class Plan:
-    def __init__(self, rows, device, roots, all_files, mode, fresh=False, *, checked=None, force=False):
+    def __init__(self, rows, device, roots, all_files, mode, fresh=False, *, checked=None, force=False, rules=None):
+        self.rules=rules
         self.repair = force
         self.state = state = load()
         self.device = device
@@ -177,10 +179,12 @@ class Plan:
                 '手机和电脑存在文件与目录重名，请先核对当前备份。')
         prefixes = tuple(root + '/' for root in roots)
         def in_scope(name):
-            return name.startswith(prefixes) and b.included(name, all_files)
+            size=managed.get(name,self.local.get(name,[0]))[0]
+            return (name.startswith(prefixes) and b.included(name, all_files)
+                    and name not in getattr(rows,'ignored',()) and not policies.excluded(rules,name,size))
         if mirror:
             for root in roots:
-                if root not in self.dirs and (root in known_dirs or any(
+                if not policies.excluded(rules,root) and root not in self.dirs and (root in known_dirs or any(
                         n.startswith(root + '/') for n in managed)):
                     raise ValueError('所选目录不可用，已停止镜像。请核对权限或恢复目录：' + root)
         for name in self.local.keys() - managed.keys():
@@ -195,7 +199,7 @@ class Plan:
             # A filtered-out file (e.g. Download/doc.txt) keeps its ancestors.
             retained = parents(self.local.keys() - absent) | parents(existing_dirs - known_dirs)
             self.prune = sorted((n for n in known_dirs - self.dirs - retained
-                                 if n.startswith(prefixes)), reverse=True)
+                                 if n.startswith(prefixes) and not policies.excluded(rules,n)), reverse=True)
         self.delta = []
         self.new = 0
         unchanged = []
@@ -253,8 +257,8 @@ class Plan:
     def check_phone(self):
         b.notify('phase', label='镜像变更前复查手机目录')
         b.check(b.connect() == self.device, '手机已更换，已停止镜像。')
-        current = b.inventory(self.roots, self.all_files)
-        b.check(current == self.rows and directories(current) == self.dirs,
+        current = policies.filtered(b.inventory(self.roots, self.all_files),self.rules)
+        b.check(policies.same(current,self.rows) and directories(current) == self.dirs,
                 '手机清单已变化，未执行镜像移除。请重新扫描。')
 
 
