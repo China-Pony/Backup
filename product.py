@@ -11,7 +11,7 @@ import urllib.request
 
 import backup as b
 
-VERSION='2.0.0'
+VERSION='2.0.1'
 REPO='China-Pony/Backup'
 API=f'https://api.github.com/repos/{REPO}/releases/latest'
 LIMIT=200*1024**2

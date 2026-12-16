@@ -139,13 +139,24 @@ def recover(record, index):
                 expected = meta['hashes'][name]
                 b.notify('bytes', count=size)
             else:
+                import hashlib
+                content=hashlib.sha256()
+                class Copy:
+                    def write(self,block):
+                        content.update(block)
+                        return out.write(block)
                 with path.open('rb') as src:
-                    digest = b.inspect(src, rows, legacy=meta.get('legacy', False), restore=(name, out))
+                    digest = b.inspect(src, rows, legacy=meta.get('legacy', False), restore=(name, Copy()))
                 expected = meta['sha256']
             out.flush()
             os.fsync(out.fileno())
         b.check(digest == expected and (stage/leaf).stat().st_size == size,
                 '文件校验未通过，没有发布恢复文件。')
+        readback=files.file_hash(stage/leaf)
+        if meta.get('native'):
+            b.check(readback==expected,'恢复文件回读不符。')
+        else:
+            b.check(readback==content.hexdigest(),'归档恢复文件回读不符。')
         os.utime(stage/leaf, (time.time(), int(str(stamp).split('.')[0])))
         folder = dest/(time.strftime('%Y%m%d-%H%M%S-') + secrets.token_hex(3))
         b.notify('checkpoint')
@@ -911,7 +922,8 @@ class Controller:
                     '手机与已有备份不匹配，请换回原手机。')
             fresh = params.get('fresh') is True
             self.progress('phase', label='比较手机和电脑目录')
-            plan = files.Plan(rows, device, roots, self.state['allFiles'], self.state['mode'], fresh,rules=self.state['rules'])
+            plan = files.Plan(rows, device, roots, self.state['allFiles'], self.state['mode'], fresh,
+                              rules=self.state['rules'],verify_all=self.effective_check()=='original')
             delta, new = plan.delta, plan.new
             summary = []
             for root in roots:
@@ -987,7 +999,7 @@ class Controller:
                     self.alert('USB 已断开，请重新连接原手机。')
                     self.update(connection='interrupted', phone={})
                 self.wait_for_phone(plan)
-                plan = files.Plan(rows, device, plan.roots, plan.all_files, plan.mode, checked=plan.checked,rules=plan.rules)
+                plan = files.Plan(rows, device, plan.roots, plan.all_files, plan.mode, checked=plan.checked,rules=plan.rules,verify_all=plan.verify_all)
                 if plan.mode == 'mirror':
                     b.check((plan.absent, plan.missing, plan.prune, plan.renames) == approved,
                             '镜像清单已变化，请重新扫描确认。')
@@ -1286,7 +1298,9 @@ class Controller:
                     self.reports.pop('duplicates',None)
                     self.invalidate_insights()
                     self.update(automatic=False,autoNote='',omissions=None,duplicates=None)
-                if (b.normalize_roots(self.state['roots']) != prefs['roots']
+                strict_rescan=(mode=='original' and policy=='append' and self.state['check']!='original'
+                               and (self.state['preview'] or {}).get('skipped'))
+                if (strict_rescan or b.normalize_roots(self.state['roots']) != prefs['roots']
                         or self.state['allFiles'] != prefs['allFiles'] or policy != self.state['mode']):
                     self.preview = None
                     self.update(preview=None)

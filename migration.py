@@ -21,7 +21,7 @@ MARK = '.migration.json'
 def same_disk(source,target):
     if source.drive==target.drive:
         return True
-    if os.name!='nt':
+    if os.name!='nt' or any(destinations.volume(p).startswith('nas-') for p in (source,target)):
         return None
     shell=Path(os.environ['SystemRoot'])/'System32/WindowsPowerShell/v1.0/powershell.exe'
     cmd=("$a=Get-Partition -DriveLetter "+source.drive[0]+"; "
@@ -137,6 +137,10 @@ def merge(state,prior,target):
         if name in state['files']:
             continue
         group=info[4]
+        path=fs.safe(fs.LIVE+'/'+name,target)
+        fp=fs.fingerprint(path)
+        b.check(fp and fp[0]==info[0] and fs.file_hash(path)==info[2],
+                '目标独有文件损坏或缺失，不能完成合并：'+name)
         if group not in groups:
             state['seq']+=1
             groups[group]=f"{state['seq']:06}"
@@ -175,7 +179,10 @@ def execute(plan):
         b.check(shutil.disk_usage(target.anchor).free>plan['size']+100000000,'目标剩余空间已不足。')
         def mark():
             if not marker.exists():
-                resume.replace(marker,fs.envelope(dict(source=str(source),volume=plan['sourceVolume'],device=state['device'])))
+                data=dict(source=str(source),volume=plan['sourceVolume'],device=state['device'])
+                fs.pin_index(target,prior)
+                resume.replace(marker,fs.envelope(data))
+                b.check(fs.read(marker)==data,'迁移标记回读不符，未移动文件。')
         done=0
         tag=time.strftime('%Y%m%d-%H%M%S-')+secrets.token_hex(5)
         b.notify('phase',label='复制差异并回读校验',size=plan['size'])
@@ -184,6 +191,7 @@ def execute(plan):
             src,dst=fs.safe(name),fs.safe(name,target)
             b.check(fingerprint(src)==sf and fingerprint(dst)==df,'比较后文件已变化，请重新比较：'+name)
             if action=='跳过':
+                b.check(fs.file_hash(dst)==digest,'已匹配的目标副本发生变化：'+name)
                 continue
             destinations.check(target,plan['volume'])
             dst.parent.mkdir(parents=True,exist_ok=True)
@@ -212,13 +220,24 @@ def execute(plan):
         destinations.check(source,plan['sourceVolume'])
         b.catalog(target)
         if state['device']:
-            mark()
             merge(state,prior,target)
+            mark()
             state['revision']=tag
             state['events'].append(dict(tag=tag,date=datetime.now().astimezone().isoformat(timespec='seconds'),
                 kind='跨盘复制',added=len(plan['items'])-plan['skipped']-plan['replaced'],
                 changed=plan['replaced'],removed=0,moved=0,folders=0,
                 paths=[[action,name] for action,name,*_ in plan['items'] if action!='跳过']))
-            resume.replace(fs.safe(fs.INDEX,target),fs.envelope(state))
-            b.check(fs.load(target)['revision']==tag,'目标索引校验失败。')
+            destinations.check(target,plan['volume'])
+            index=fs.safe(fs.INDEX,target)
+            resume.replace(index,fs.envelope(state))
+            try:
+                b.check(fs.load(target)==state,'目标索引校验失败。')
+            except (ValueError,KeyError,TypeError):
+                destinations.check(target,plan['volume'])
+                if index.exists():
+                    fs.move(index,fs.safe('.damaged-'+tag+'.json',target))
+                if prior['device']:
+                    resume.replace(index,fs.envelope(prior))
+                raise
+            fs.snapshot_index(target)
         marker.unlink(missing_ok=True)

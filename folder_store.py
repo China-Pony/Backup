@@ -14,6 +14,7 @@ import backup as b
 import resume
 import reuse
 import policies
+import destinations
 
 LIVE = '当前备份'
 BIN = '回收区'
@@ -153,7 +154,9 @@ def local_tree(root=None):
 
 
 class Plan:
-    def __init__(self, rows, device, roots, all_files, mode, fresh=False, *, checked=None, force=False, rules=None):
+    def __init__(self, rows, device, roots, all_files, mode, fresh=False, *, checked=None, force=False, rules=None, verify_all=False):
+        self.verify_all=verify_all
+        self.volume=destinations.volume(b.ROOT)
         self.rules=rules
         self.repair = force
         self.state = state = load()
@@ -212,7 +215,7 @@ class Plan:
                 self.delta.append(row)
                 self.new += int(not old)
         # A retry can reuse checks from the same immutable phone scan.
-        if mirror and unchanged:
+        if (mirror or verify_all) and unchanged:
             if checked is None:
                 self.delta.extend(self.compare(unchanged))
             else:
@@ -240,7 +243,7 @@ class Plan:
 
     def compare(self, unchanged):
         total = b.total(unchanged)
-        b.notify('phase', label='镜像核对手机和本地文件内容', size=total)
+        b.notify('phase', label='核对手机和本地文件内容', size=total)
         done = 0
         for group in b.groups(unchanged, 1024**3):
             for row, digest in zip(group, b.original_hashes(group)):
@@ -272,6 +275,63 @@ def recycle(tag, name):
     return safe(f'{BIN}/{tag}/{name}')
 
 
+def pin_index(root,state,suffix='.json'):
+    """Persist exactly the generation that a rollback needs, including between batches."""
+    if not state.get('device'):
+        return ''
+    safe(HISTORY,root).mkdir(exist_ok=True)
+    key=hashlib.sha256(resume.encode(state)).hexdigest()
+    target=safe(HISTORY+'/'+key+suffix,root)
+    if not target.exists():
+        resume.replace(target,envelope(state))
+    b.check(read(target)==state,'事务前索引快照无法回读，尚未移动文件。')
+    return key
+
+
+def recovery_revision(log):
+    try:
+        state=load()
+        if state['device'] or not log.get('before'):
+            return state['revision']
+    except (ValueError,TypeError,KeyError,IndexError):
+        if 'previous' not in log:
+            raise
+    key=log.get('previous')
+    b.check(key is not None,'备份版本异常，索引缺失，请保留事务日志并核对备份。')
+    index=safe(INDEX)
+    if key:
+        b.check(re.fullmatch('[a-f0-9]{64}',key),'事务快照标识无效。')
+        old=read(safe(HISTORY+'/'+key+'.undo'))
+        b.check(old['revision']==log['before'] and hashlib.sha256(resume.encode(old)).hexdigest()==key,
+                '事务前索引快照不匹配，已保留现场。')
+    else:
+        b.check(not log['before'],'找不到事务前索引。')
+    if index.exists():
+        damaged=safe('.damaged-'+secrets.token_hex(12)+'.json')
+        resume.replace(damaged,index.read_bytes())
+        b.check(damaged.read_bytes()==index.read_bytes(),'损坏索引无法另存。')
+    if key:
+        resume.replace(index,envelope(old))
+        b.check(load()==old,'事务前索引恢复失败。')
+    else:
+        index.unlink(missing_ok=True)
+    return load()['revision']
+
+
+def retire(log):
+    journal=safe(JOURNAL)
+    b.check(read(journal)==log,'事务日志被替换，保留现场。')
+    journal.unlink()
+    key=log.get('previous')
+    if key and re.fullmatch('[a-f0-9]{64}',key):
+        try:
+            cached=safe(HISTORY+'/'+key+'.undo')
+            if hashlib.sha256(resume.encode(read(cached))).hexdigest()==key:
+                cached.unlink()
+        except (OSError,ValueError,KeyError,TypeError):
+            pass  # The completed transaction does not depend on cache cleanup.
+
+
 def rollback():
     """The index replacement is the commit point. Keep interrupted new data recoverable."""
     path = safe(JOURNAL)
@@ -279,7 +339,19 @@ def rollback():
         return
     log = read(path)
     tag = log['tag']
-    revision = load()['revision']
+    revision = recovery_revision(log)
+    prior_hashes=log.get('priorHashes',{})
+    if revision==tag:
+        state=load()
+        for name,old,new in log['moves']:
+            if old:
+                prior=recycle(tag,name)
+                b.check(fingerprint(prior) and (name not in prior_hashes or file_hash(prior)==prior_hashes[name]),
+                        '已提交事务的历史文件缺失或损坏，保留日志。')
+            if new:
+                b.check(file_hash(live(name))==state['files'][name][2],'已提交文件损坏，保留日志。')
+        for _,name,_,digest in log.get('renames',[]):
+            b.check(file_hash(live(name))==digest,'移动后的文件异常，保留日志。')
     if revision != tag:
         b.check(revision == log['before'], '文件夹备份版本异常，暂停恢复。')
         for name in sorted(log.get('pruned', [])):
@@ -295,7 +367,12 @@ def rollback():
         for name, old, new in reversed(log['moves']):
             dest, prior = live(name), recycle(tag, name)
             if old and not prior.exists():
+                b.check(fingerprint(dest)==old and (name not in prior_hashes or file_hash(dest)==prior_hashes[name]),
+                        '原路径和回滚副本无法核实，保留日志：'+name)
                 continue
+            if old:
+                b.check(fingerprint(prior)==old and (name not in prior_hashes or file_hash(prior)==prior_hashes[name]),
+                        '回滚副本已变化，保留日志：'+name)
             if new and dest.exists():
                 b.check(fingerprint(dest) == new, '中断后发现本地改动，请核对：' + name)
                 move(dest, recycle(tag + '-未提交', name))
@@ -305,7 +382,7 @@ def rollback():
             folder = live(name)
             if folder.is_dir() and not any(folder.iterdir()):
                 folder.rmdir()
-    path.unlink()
+    retire(log)
 
 
 def recover_interrupted():
@@ -316,7 +393,11 @@ def recover_interrupted():
 
 def publish(plan, updates, stage=None, *, strict=False, checked=False, finish=False):
     """Move only previewed, managed files. A crash can be rolled back from the journal."""
+    destinations.check(b.ROOT,plan.volume)
     state = plan.state
+    b.check(load()==state,'备份索引已变化，请重新扫描。')
+    previous=pin_index(b.ROOT,state,'.undo')
+    prior_hashes={}
     tag = time.strftime('%Y%m%d-%H%M%S-') + secrets.token_hex(5)
     moves = []
     remove = plan.remove if finish else []
@@ -332,6 +413,8 @@ def publish(plan, updates, stage=None, *, strict=False, checked=False, finish=Fa
         b.check(fingerprint(live(name)) == old, '扫描后本地文件发生变化，已停止：' + name)
         if old:
             b.check(name in state['files'], '拒绝替换未托管文件。')
+            prior_hashes[name]=file_hash(live(name))
+            b.check(fingerprint(live(name))==old,'读取旧版本时文件已变化。')
         new = updates.get(name)
         moves.append([name, old, [new[0], new[3]] if new else None])
     needed = plan.new_dirs if finish else parents(updates)
@@ -339,8 +422,17 @@ def publish(plan, updates, stage=None, *, strict=False, checked=False, finish=Fa
     pruned = [name for name in plan.prune if live(name).is_dir()] if finish else []
     b.notify('checkpoint')
     journal = safe(JOURNAL)
-    resume.replace(journal, envelope(dict(before=state['revision'], tag=tag, moves=moves,
-                                          created=created, pruned=pruned, renames=renames)))
+    log=dict(before=state['revision'],tag=tag,moves=moves,previous=previous,priorHashes=prior_hashes,
+             created=created,pruned=pruned,renames=renames)
+    destinations.check(b.ROOT,plan.volume)
+    b.check(not journal.exists(),'前一事务未完成。')
+    resume.replace(journal,envelope(log))
+    try:
+        b.check(read(journal)==log,'事务日志回读异常，未移动原图。')
+    except (ValueError,KeyError,TypeError):
+        # No live file has been touched yet. Preserve this bad log separately.
+        move(journal,safe('.damaged-journal-'+tag+'.json'))
+        raise
     try:
         safe(LIVE).mkdir(exist_ok=True)
         for name in created:
@@ -348,10 +440,12 @@ def publish(plan, updates, stage=None, *, strict=False, checked=False, finish=Fa
         for name, old, new in moves:
             dest = live(name)
             if old:
+                b.check(fingerprint(dest)==old,'本地旧版本已变化。')
                 move(dest, recycle(tag, name))
                 reason = '修复前副本' if plan.repair else '更新前版本' if new else '镜像移除'
                 state.setdefault('versions',{})[tag+'/'+name] = dict(
-                    kind=reason,sha='' if plan.repair else state['files'][name][2])
+                    kind=reason if prior_hashes[name]==state['files'][name][2] or plan.repair else '本地变更副本',
+                    sha=prior_hashes[name])
             if new:
                 move(stage/name, dest)
         for name,size,stamp in plan.rename_rows if finish else ():
@@ -388,11 +482,14 @@ def publish(plan, updates, stage=None, *, strict=False, checked=False, finish=Fa
                 paths=[['更新' if old else '新增',name] if new else ['移出',name]
                        for name,old,new in moves]+[['移动',a+' → '+z] for a,z,_,_ in renames]))
         state.update(device=plan.device, revision=tag, directories=sorted(dirs))
+        destinations.check(b.ROOT,plan.volume)
         resume.replace(safe(INDEX), envelope(state))
+        b.check(load()==state,'备份索引回读不符，保留事务记录。')
     except BaseException:
+        destinations.check(b.ROOT,plan.volume)
         rollback()
         raise
-    journal.unlink()
+    retire(log)
 
 
 def materialize(plan, point, stage, strict, checked):
@@ -488,12 +585,9 @@ def snapshot_index(root):
     if not path.exists():
         return
     state = load(root)
-    folder = safe(HISTORY,root)
-    folder.mkdir(exist_ok=True)
-    key = hashlib.sha256(resume.encode(state)).hexdigest()
-    target = safe(HISTORY+'/'+key+'.json',root)
-    if not target.exists():
-        resume.replace(target,envelope(state))
+    key=pin_index(root,state)
+    folder=safe(HISTORY,root)
+    target=safe(HISTORY+'/'+key+'.json',root)
     old = sorted((p for p in folder.iterdir() if re.fullmatch('[a-f0-9]{64}[.]json',p.name)
                   and p!=target and not p.is_symlink()),key=lambda p:p.stat().st_mtime_ns,reverse=True)
     for item in old[11:]:
@@ -505,6 +599,8 @@ def snapshot_index(root):
 
 
 def run(plan, check_mode):
+    destinations.check(b.ROOT,plan.volume)
+    destinations.plain_target(b.ROOT)
     b.ROOT.mkdir(parents=True, exist_ok=True)
     with resume.exclusive(b.ROOT), resume.stay_awake():
         rollback()
@@ -527,7 +623,11 @@ def run(plan, check_mode):
             if not continuing:
                 point = resume.Point.create(b.ROOT, batch, plan.state['seq']+1,
                                             plan.device, 'folders:'+plan.state['revision'])
+            destinations.check(b.ROOT,plan.volume)
             b.fill_archive(point, continuing, i, len(plan.batches))
+            destinations.check(b.ROOT,plan.volume)
+            if b.WIRELESS:
+                b.check(b.connect()==plan.device,'无线设备身份已改变。')
             strict = continuing or check_mode == 'original' or plan.mode == 'mirror'
             with tempfile.TemporaryDirectory(dir=point.folder, prefix='files-') as tmp:
                 materialize(plan, point, Path(tmp), strict, strict or check_mode != 'fast')

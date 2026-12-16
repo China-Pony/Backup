@@ -28,3 +28,7 @@ Use Android wireless debugging on a trusted private network. Pair with the six-d
 Map an SMB share to a Windows drive letter first. Choose the mapped drive in the destination picker. The share must support byte locks, durable writes and same-volume renames. SMART-based automatic jobs are disabled on mapped drives.
 
 Encrypted copies are additional, versioned copies of indexed originals. Select a separate folder under Tools, enter a unique passphrase of at least 12 characters, and save. Verify the snapshot and restore to a new folder before relying on it. Losing the passphrase or vault-v1 header makes recovery impossible. Keep an independent copy.
+
+## Data integrity update
+
+Upgrade to v2.0.1 before resuming interrupted jobs, clearing history or migrating. Keep the original backup and hidden files. Run a full audit and test a restore before retiring any copy. The strict phone comparison now checks existing content even if the timestamp and size have not changed. Faster modes still screen by metadata. See the [review and test report](docs/data-integrity-review.md).

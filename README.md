@@ -8,15 +8,17 @@
 
 **把 Android 相册备份到 Windows**
 
-USB 直连，按原目录保存照片和视频。<br>下次连接，只传有变化的文件。
+USB 或无线连接，按原目录保存照片和视频。<br>下次连接，只传有变化的文件。
 
 [![最新版本](https://img.shields.io/github/v/release/China-Pony/Backup?label=Release&color=2858db)](https://github.com/China-Pony/Backup/releases/latest) [![Windows x64](https://img.shields.io/badge/Windows-x64-2858db)](https://github.com/China-Pony/Backup/releases/latest) [![MIT License](https://img.shields.io/badge/License-MIT-087456)](LICENSE)
 
-**[下载便携版](https://github.com/China-Pony/Backup/releases/latest)** · [使用手册](使用说明.md) · [开发指南](DEVELOPMENT.md) · [反馈问题](https://github.com/China-Pony/Backup/issues)
+**[下载安装版或便携版](https://github.com/China-Pony/Backup/releases/latest)** · [使用手册](使用说明.md) · [开发指南](DEVELOPMENT.md) · [反馈问题](https://github.com/China-Pony/Backup/issues)
 
 </div>
 
 ![Backup 备份概览，可选择手机目录、电脑保存位置、校验方式和备份模式](docs/images/overview.png)
+
+[查看 v2.0.1 数据安全审查、修复记录与升级建议](docs/data-integrity-review.md)
 
 ## 第一次备份
 
@@ -92,6 +94,10 @@ E:\家庭相册\
 ### v2.0.0 · 无线连接、NAS 和加密副本
 
 新增 Android 无线调试配对与连接、Windows 已映射 NAS 盘，以及可选的加密增量副本、核验和解密另存。
+
+### v2.0.1 · 数据完整性与中断恢复修复
+
+建议所有旧版用户升级后先做全面校验。修复断点文件被替换、历史清理漏检、批次回滚、迁移漏检、单文件恢复和加密目录混用等风险。
 
 ## 常见问题
 

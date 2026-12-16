@@ -97,11 +97,15 @@ def apply(report,params):
             b.check(all(r['tag'] for r in rows) and params.get('confirm')==report['id'],
                     '仅能在确认后清理回收区文件。')
             for row in rows:
-                path_for(row)
+                path=path_for(row)
+                b.check(row['digest'] and fs.file_hash(path)==row['digest'],
+                        '内容变化或缺少可信摘要，已取消本批清理，请先另存核对。')
             b.notify('phase',label='清理选中的回收区文件',size=total)
             done=0
             for row in rows:
                 b.notify('checkpoint')
+                current=path_for(row)
+                b.check(fs.file_hash(current)==row['digest'],'清理期间内容已变化，已停止。')
                 path_for(row).unlink()
                 done+=row['size']
                 b.notify('bytes',count=done)

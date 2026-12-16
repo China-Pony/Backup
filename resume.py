@@ -33,7 +33,12 @@ def stay_awake():
 @contextmanager
 def exclusive(root):
     """OS releases the byte lock even if the worker is killed."""
-    with (root/'.backup.lock').open('a+b') as lock:
+    lockfile=root/'.backup.lock'
+    if root.is_symlink() or root.is_junction() or lockfile.is_symlink() or lockfile.is_junction():
+        raise ValueError('备份目录或写锁指向链接。')
+    with lockfile.open('a+b') as lock:
+        if os.fstat(lock.fileno()).st_nlink!=1:
+            raise ValueError('备份写锁包含硬链接。')
         lock.seek(0)
         try:
             if os.name == 'nt':
@@ -132,6 +137,17 @@ def find(root, delta, number, device, previous):
     return best
 
 
+def check_open(file,point):
+    # A checkpoint may have been exchanged since the scan. Validate the handle
+    # immediately before a destructive operation, not just its former pathname.
+    folder=point.folder
+    st=os.fstat(file.fileno())
+    if (folder.is_symlink() or folder.is_junction() or point.path.is_symlink()
+            or not stat.S_ISREG(st.st_mode) or st.st_nlink!=1
+            or st.st_size<point.count or not os.path.samestat(st,point.path.lstat())):
+        raise ValueError('断点文件已替换、存在链接或长度异常，请重新检查。')
+
+
 def boundary(file, point):
     """Find a TAR member boundary or a whole MiB within its payload.
 
@@ -225,5 +241,6 @@ class Writer:
         if cut != p.count:
             self.save()
         self.file.seek(cut)
+        check_open(self.file,p)
         self.file.truncate()
         return index, offset

@@ -1,6 +1,24 @@
 'use strict'
 // Translate UI strings only. File rows, paths, user inputs and report bodies stay verbatim.
 const enLabels={
+ '永久清理回收区':'Permanently delete selected files','确认永久删除':'Delete permanently',
+ '大批量移除，请核实手机目录均可访问。我已核对清单。':'Large removal. I checked that the phone folders are accessible and reviewed the list.',
+ '以下原图直接移动或改名，旧路径不再保留，无需移入回收区。':'These files will be moved or renamed directly. Their old paths will no longer exist.',
+ '手机上已没有下列文件，电脑副本将继续保留。':'These files are missing on your phone. Their local copies will be retained.',
+ '两端都找不到的文件，确认后仅移除备份记录':'Missing on both devices. Confirmation removes only the index entries.',
+ '源和目标在同一物理硬盘，无法防范整盘故障。':'Both copies are on the same physical disk. Neither is protected against drive failure.',
+ '无法确认物理硬盘，请核对目标盘。':'Unable to identify physical disks. Check the destination.',
+ '校验完成后切换到目标位置并关闭自动备份':'Switch to the destination after verification and disable automatic backup',
+ '复制并校验':'Copy and verify','核对迁移与副本':'Review migration','逐项变更预览':'Review all changes',
+ '忘记密码无法恢复。仅使用独立长密码，建议在另一块盘上保存副本。':'A lost passphrase cannot be reset. Use a unique passphrase and a separate drive.',
+ '所有模式按原字节备份。仅逐文件核对会在扫描时重新计算未变更文件的摘要。':'Every mode preserves original bytes. Only full comparison also checks the contents of unchanged files.',
+ '扫描时也逐个核验已有文件，能发现大小和时间相同的内容变化。大型相册会明显更慢。':'Compare the phone and local files even when size and time match. This takes longer.',
+ '回读新写入的原图并比对 SHA-256，平衡速度与可靠性。':'Read back newly written files and compare SHA-256 checksums.',
+ '保存原图时计算 SHA-256，之后可在备份工具中手动回读。':'Calculate checksums while writing. Verify later in Tools.',
+ '写入时计算摘要':'Hash while writing','使用此位置':'Use this location','刷新磁盘':'Refresh drives','选择电脑备份位置':'Choose destination',
+ '备份盘存在风险记录，建议先检查硬盘健康。':'Storage risk detected. Check the drive before continuing.',
+ '校验成功后将关闭助手并启动安装程序。':'The app will close and launch the installer after verification.',
+ '校验后打开下载目录。解压到新文件夹，保留原有配置。':'The download folder opens after verification. Extract to a new folder and keep your settings.',
  '无线设备':'Wireless device','无线连接':'Wireless debugging','配对':'Pair','连接 Wi-Fi':'Connect via Wi-Fi','切回 USB':'Switch to USB',
  '加密副本':'Encrypted copy','管理加密副本':'Encrypted copies','读取目录':'Open folder','创建加密快照':'Save snapshot',
  '核验快照':'Verify snapshot','解密另存':'Decrypt to new folder','本地、移动硬盘和已映射 NAS':'Local, removable and mapped drives',
@@ -72,7 +90,11 @@ function setLanguage(language) {
     if(node.nodeType===3){
       const t=node.data.trim()
       if(!t||!node.parentElement||node.parentElement.closest('pre,textarea,.photo-path,.photo-grid,.folderRow,.path-pair,#detailRows,#libRows,#exif,.entry .grow,option:not([value])')) return
-      const match=enLabels[t]||t.replace(/^手机目录 · (\d+) 个$/,'Phone folders · $1').replace(/^保存位置 · /,'Destination · ')
+      const match=enLabels[t]||t
+        .replace(/^即将永久删除 (\d+) 个回收区文件，不经过 Windows 回收站。请先核对路径和版本。$/,'Permanently delete $1 selected files? Windows Recycle Bin will be bypassed. Review each path and version.')
+        .replace(/^([\d,]+) 个文件将按原目录移入回收区。仅清理已空的目录，手机上的文件不会被删除。$/,'Move $1 files to the backup recycle bin. Only empty folders are removed. Phone files stay intact.')
+        .replace(/^回收区位于 (.*)，不会自动清空。$/,'Recycle bin (no automatic cleanup) · $1')
+        .replace(/^手机目录 · (\d+) 个$/,'Phone folders · $1').replace(/^保存位置 · /,'Destination · ')
       if(typeof match==='string'&&match!==t) node.data=node.data.replace(t,match)
     }else if(node.nodeType===1){
       for(const child of node.childNodes) translate(child)

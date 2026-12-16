@@ -30,8 +30,9 @@ def history(root):
     if folder.is_dir():
         for p in folder.iterdir():
             if re.fullmatch('[a-f0-9]{64}[.]json',p.name) and not p.is_symlink():
-                rows.append([p.stem,datetime.fromtimestamp(p.stat().st_mtime).isoformat(' ',timespec='seconds')])
-    return sorted(rows,key=lambda r:r[1],reverse=True)
+                rows.append((p.stat().st_mtime_ns,p.stem))
+    return [[key,datetime.fromtimestamp(stamp/1e9).isoformat(' ',timespec='milliseconds')]
+            for stamp,key in sorted(rows,reverse=True)]
 
 
 def snapshot(root,key):
@@ -156,7 +157,10 @@ def apply(root,other,old,new,work,mode,volume,sourceVolume):
                 b.check(identity(original(root,n))==digest,'原图已变化，停止重建。')
             if old:
                 resume.replace(fs.safe('.damaged-'+secrets.token_hex(12)+'.json',root),index.read_bytes())
+            destinations.check(root,volume)
+            b.check(identity(index)==old,'恢复期间索引已变化。')
             resume.replace(index,fs.envelope(new))
+            b.check(fs.load(root)==new,'重建索引回读不符。')
             fs.snapshot_index(root)
             return
         tag=time.strftime('%Y%m%d-%H%M%S-')+secrets.token_hex(5)
@@ -177,6 +181,9 @@ def apply(root,other,old,new,work,mode,volume,sourceVolume):
                     os.fsync(f.fileno())
                 b.check(actual==digest==fs.file_hash(dest),'来源发生变化或写入校验失败。')
                 os.utime(dest,ns=(time.time_ns(),modified))
+                destinations.check(root,volume)
+                if other:
+                    destinations.check(other,sourceVolume)
                 if not export:
                     target=original(root,name)
                     b.check(identity(target)==previous,'目标已发生变化。')
@@ -184,12 +191,15 @@ def apply(root,other,old,new,work,mode,volume,sourceVolume):
                     if previous:
                         quarantine=fs.safe(fs.BIN+'/'+tag+'/'+name,root)
                         quarantine.parent.mkdir(exist_ok=True,parents=True)
-                        with quarantine.open('xb') as f:
-                            b.check(fs.file_hash(target,f)==previous,'无法隔离异常副本。')
-                            f.flush()
-                            os.fsync(f.fileno())
-                        b.check(fs.file_hash(quarantine)==previous,'隔离回读异常。')
-                        os.replace(dest,target)
+                        destinations.check(root,volume)
+                        fs.move(target,quarantine)
+                        try:
+                            b.check(identity(quarantine)==previous,'原文件在隔离期间变化。')
+                            fs.move(dest,target)
+                        except BaseException:
+                            if not target.exists():
+                                fs.move(quarantine,target)
+                            raise
                     else:
                         dest.rename(target)
             if export:

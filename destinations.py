@@ -68,9 +68,18 @@ def check(path, expected=None):
     return identity
 
 
-def backup_root(path, live, bin_name):
+def plain_target(path):
+    for folder in (path,*path.parents):
+        if ((folder/'vault-v1').exists() or
+                (folder==path and folder.is_dir() and any(folder.glob('*.snapshot')) and any(folder.glob('*.blob')))):
+            raise ValueError('不能将明文写入加密副本目录，请选择独立位置。')
+
+
+def backup_root(path, live, bin_name, *, encrypted=False):
     """Recognize a selected live folder, but never nest a backup inside it."""
     check(path)
+    if not encrypted:
+        plain_target(path)
     if path.name.casefold() in (live.casefold(), bin_name.casefold()) and (
             (path.parent/'.folder-index.json').exists() or (path.parent/'.folder-transaction.json').exists()):
         path = path.parent

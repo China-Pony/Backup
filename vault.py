@@ -31,7 +31,7 @@ PATTERN=r'\d{8}-\d{6}-[0-9a-f]{16}\.snapshot'
 
 
 def directory(raw):
-    path=destinations.backup_root(destinations.parse(raw),fs.LIVE,fs.BIN)
+    path=destinations.backup_root(destinations.parse(raw),fs.LIVE,fs.BIN,encrypted=True)
     b.check(path!=b.ROOT and path not in b.ROOT.parents and b.ROOT not in path.parents
             and path!=Path(path.anchor),'请使用与普通备份互不包含的专用加密目录。')
     return path
@@ -80,6 +80,9 @@ def unlock(folder,password,create):
     else:
         with staged(header) as f:
             f.write(salt+verifier)
+            f.flush()
+            os.fsync(f.fileno())
+            b.check(Path(f.name).read_bytes()==salt+verifier,'加密目录头回读失败。')
     return key
 
 
@@ -159,8 +162,13 @@ def save(folder,key,sourceVolume,volume):
         if not path.exists():
             with fs.live(name).open('rb') as src, staged(path) as out:
                 b.check(encrypt(key,path.name,src,out)==digest,'当前原图与历史摘要不符。')
+                out.flush()
+                os.fsync(out.fileno())
+                b.check(decrypt(key,path.name,Path(out.name),size)==digest,'加密副本回读失败。')
+                destinations.check(folder,volume)
             added+=1
-        b.check(decrypt(key,path.name,path,size)==digest,'加密副本摘要不符。')
+        else:
+            b.check(decrypt(key,path.name,path,size)==digest,'加密副本摘要不符。')
         done+=size
         b.notify('bytes',count=done)
     destinations.check(b.ROOT,sourceVolume)
@@ -208,6 +216,7 @@ def recover(folder,key,tag,base,sourceVolume,volume):
 
 
 def execute(kind,params,sourceVolume):
+    destinations.plain_target(b.ROOT)
     folder=directory(params['path'])
     volume=destinations.check(folder,params['volume'])
     save_mode=kind=='vaultSave'

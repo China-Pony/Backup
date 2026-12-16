@@ -201,6 +201,16 @@ def self_test():
     import threading
     import urllib.request
     from PIL import Image
+    import tempfile
+    import vault
+    import io
+    with tempfile.TemporaryDirectory() as d:
+        path=Path(d)/'sample'
+        key=vault.unlock(Path(d),'self-test-only',True)
+        with path.open('xb') as output:
+            ref=vault.encrypt(key,'sample',io.BytesIO(b'backup'),output)
+        if vault.decrypt(key,'sample',path,6)!=ref:
+            raise RuntimeError('Vault self-test failed')
     Image.init()
     if 'JPEG' not in Image.OPEN:
         raise RuntimeError('JPEG support unavailable')

@@ -409,11 +409,16 @@ def continue_file(row, offset, out):
 
 def fill_archive(point, continuing, index, count):
     batch = point.rows
+    if continuing:
+        check(not point.folder.is_junction() and not point.folder.is_symlink(), '断点目录已变化。')
+        resume.regular(point.path)
     if point.ready:
         # commit() will read the whole archive and compare every original.
         check(resume.regular(point.path) == point.count, '已接收的归档大小异常，停止续传。')
         return
     with point.path.open('r+b' if continuing else 'x+b') as file:
+        if continuing:
+            resume.check_open(file,point)
         out = resume.Writer(file, point, notify)
         start, offset = out.recover() if continuing else (0, 0)
         notify('phase', label=('续传 ' if continuing else '写入 ') + point.path.stem,
