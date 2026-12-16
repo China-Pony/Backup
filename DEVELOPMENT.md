@@ -24,13 +24,16 @@ Start-Process -FilePath .\dist\Backup\Backup.exe -ArgumentList '--self-test' -Wa
 
 ## 界面设计和回归测试
 
-各页的布局选择和复测重点见 [界面设计审查](界面设计审查.md)。可选的前端测试需要本机 Edge、Node.js 和 playwright-core。运行 `python -B -X utf8 qa_ui.py` 前，请保证 Node.js 能从项目或 NODE_PATH 找到 playwright-core。运行程序本身无需 Node.js。测试使用临时目录、模拟手机和被拦截的系统通知及关机调用。截图写入 `.local/ui-review/`，不会提交到 Git。
+各页的布局选择和复测重点见 [界面设计审查](界面设计审查.md)。可选的前端测试需要 Pillow、本机 Edge、Node.js 和 playwright-core。运行 `python -B -X utf8 qa_ui.py` 前，请保证 Node.js 能从项目或 NODE_PATH 找到 playwright-core。运行程序本身无需 Node.js。测试使用临时目录、模拟手机和被拦截的系统通知及关机调用。截图写入 `.local/ui-review/`，不会提交到 Git。
 
 ## 模块
 
 | 位置 | 职责 |
 |---|---|
-| `gallery.py` | 从目录索引生成离线相册，按需读取 EXIF，按页解码缩略图和大图 |
+| `gallery.py` | 从目录索引生成离线相册，按需读取 EXIF 和相似特征，按页解码缩略图和大图 |
+| `disaster.py` | 索引快照校验、按时间点另存、索引重建与跨盘修复 |
+| `policies.py` | 排除规则过滤、镜像保护与可移植策略校验 |
+| `windowing.py` | Edge 应用窗口、浏览器回退和托盘子进程 |
 | `task_tools.py` | Windows 通知、本机任务日志和仅单次有效的关机倒计时 |
 | `backup.py` | USB 设备识别、目录扫描、差异计算、流式传输、校验与历史归档读取 |
 | `folder_store.py` | 原图增量计划、镜像核对、回收区、文件索引、分批提交和中断恢复 |
@@ -66,7 +69,7 @@ Start-Process -FilePath .\dist\Backup\Backup.exe -ArgumentList '--self-test' -Wa
 - 已有的 pack 目录存放 TAR、清单和清单 SHA-256。删除或重排这些目录会破坏清单链。保留对早期 plan.json 格式的读取。
 - 未完成的分包在同卷 `.resume-*` 目录中保存。数据刷盘后才原子替换 `progress.json`，记录 `batch.json` 摘要、可用前缀长度、SHA-256 和接收完成标识。按设备、上一个清单摘要、包序号、路径、大小及时间匹配。只能使用新扫描清单中完全匹配的行构造手机命令。
 - 写入流程通过操作系统文件锁串行化。续传先验证前缀，再用 Toybox dd 续读中断文件的剩余数据，随后接回正常的 TAR 流。续传包强制回读并对照手机摘要。普通磁盘异常和校验错误不自动重试。图形界面仅在 ADB 传输断开时尝试恢复。
-- 相册只接受当前会话的报告 ID 和行号。预览通过已有的本机认证接口传输，最多并发解码两张。拍摄日期缓存在 `.local/photo-dates.json`，日志保存在 `.local/tasks.json`。限速由断点写入器通知控制器执行，不将受限写入速度用于校准默认速度。
+- 相册只接受当前会话的报告 ID 和行号。预览通过已有的本机认证接口传输，最多并发解码两张。视频流链接按相册 ID 和文件编号签名，支持单区间 Range 请求。相似度缓存位于 `.local/similar-v1.json`。拍摄日期缓存在 `.local/photo-dates.json`，日志保存在 `.local/tasks.json`。限速由断点写入器通知控制器执行，不将受限写入速度用于校准默认速度。
 - 关机倒计时由页面轮询推进。测试必须拦截 `task_tools.shutdown`，避免产生真实关机请求。专项测试见 `test_experience.py`。
 - 图形界面的目录偏好与会话文件位于 `.local/`。平台工具、本机偏好和归档都排除在 Git 之外。
 - `.local/settings.json` 的 `destination` 是备份根目录，`destinationVolume` 以字符串保存目标卷的 `st_dev`。浏览仅查看备份清单，禁止在任务期间切换。确认后更新全局传输路径并清除旧预览、计时、恢复路径和搜索结果。不同卷复用原盘符时须重新选择。

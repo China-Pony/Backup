@@ -391,3 +391,11 @@ dialog input,dialog select {max-width:100%;min-width:0}
 .dark input::placeholder {color:var(--subtle)}
 .dark :is(.danger:enabled:hover,[data-act=confirmPurge]) {background:#aa3140}
 .dark progress::-webkit-progress-bar {background:#35445e}
+
+#largePhoto video {width:100%;max-height:60dvh}
+#exif summary {cursor:pointer;color:var(--blue);font-weight:600}
+#exif>div {display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:0 20px}
+#exif .entry {padding:8px;overflow-wrap:anywhere}
+.timeline {display:flex;gap:8px;overflow-x:auto;padding:5px 2px 12px}
+.timeline button {white-space:nowrap;flex:none;font-weight:600}
+.timeline button[aria-pressed=true] {background:var(--tint);color:var(--blue);border-color:var(--blue)}

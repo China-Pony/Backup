@@ -42,8 +42,8 @@ def capture(path):
     return ''
 
 
-def scan(cache, dates=False):
-    b.check(not dates or Image, '读取拍摄时间需要 Pillow。')
+def scan(cache, dates=False, videos=False, similar=False):
+    b.check(not (dates or similar) or Image, '读取拍摄时间需要 Pillow。')
     files = fs.load()['files']
     entries, items = [], []
     try:
@@ -52,17 +52,42 @@ def scan(cache, dates=False):
             saved = {}
     except (ValueError, OSError):
         saved = {}
-    photos = [(n, v) for n, v in files.items() if insights.category(n)=='照片']
-    b.notify('phase', label='读取照片拍摄时间' if dates else '整理相册', size=0)
+    photos = [(n, v) for n, v in files.items() if insights.category(n)=='照片'
+              or videos and insights.category(n)=='视频']
+    kinds=[]
+    origins=[]
+    signatures={}
+    skipped=0
+    fingerprints=cache.with_name('similar-v1.json')
+    try:
+        prior=json.loads(fingerprints.read_text(encoding='utf8')) if similar else {}
+        if not isinstance(prior,dict):
+            prior={}
+    except (ValueError,OSError):
+        prior={}
+    b.notify('phase', label='分析相似照片' if similar else '读取照片拍摄时间' if dates else '整理相册', size=0)
     result = {}
     for name, (size, stamp, digest, modified, _) in photos:
         b.notify('checkpoint')
         entry = (name, size, digest, modified)
+        kind=insights.category(name)
+        kinds.append(kind)
+        origins.append(insights.origin(name.rpartition('/')[0]))
+        if similar and kind=='照片':
+            try:
+                path=photo_path(entry)
+                value=prior.get(digest)
+                if not (isinstance(value,list) and len(value)==5 and all(type(v)==int for v in value)):
+                    value=signature(path)
+                signatures[len(entries)]=value
+                prior[digest]=value
+            except Exception:
+                skipped+=1
         taken = saved.get(digest, '')
         if not isinstance(taken,str):
             saved.pop(digest,None)
             taken=''
-        if dates and digest not in saved:
+        if dates and kind=='照片' and digest not in saved:
             try:
                 taken = capture(photo_path(entry))
                 saved[digest] = taken
@@ -76,14 +101,22 @@ def scan(cache, dates=False):
             fallback = ''
         items.append([name, size, taken or fallback, bool(taken)])
         entries.append(entry)
-        if dates:
+        if dates or similar:
             b.notify('photos',count=len(entries),total=len(photos))
     if dates:
         cache.parent.mkdir(exist_ok=True, parents=True)
         tmp = cache.with_suffix('.tmp')
         tmp.write_text(json.dumps(result), encoding='utf8')
         os.replace(tmp, cache)
-    return dict(id=secrets.token_hex(12), items=items, entries=entries, decoder=bool(Image))
+    groups=[]
+    if similar:
+        groups=cluster(signatures)
+        cache.parent.mkdir(exist_ok=True,parents=True)
+        tmp=fingerprints.with_suffix('.tmp')
+        tmp.write_text(json.dumps({entries[i][2]:v for i,v in signatures.items()}),encoding='utf8')
+        os.replace(tmp,fingerprints)
+    return dict(id=secrets.token_hex(12), items=items, entries=entries, decoder=bool(Image),
+                kinds=kinds,origins=origins,groups=groups,analyzed=similar,skipped=skipped)
 
 
 def render(path, large):
@@ -100,3 +133,72 @@ def render(path, large):
                 return dict(data=base64.b64encode(out.getvalue()).decode('ascii'))
         except Exception as exc:
             raise ValueError('此照片暂不支持预览或内容异常。') from exc
+
+def signature(path):
+    with decoders, Image.open(path) as im:
+        b.check(im.width*im.height<=85000000,'照片尺寸过大。')
+        im.thumbnail((256,256))
+        frame=ImageOps.exif_transpose(im).convert('RGB')
+        pixels=frame.convert('L').resize((9,8))
+        bits=0
+        for y in range(8):
+            for x in range(8):
+                bits=(bits<<1) | (pixels.getpixel((x,y))>pixels.getpixel((x+1,y)))
+        return [bits,round(100*frame.width/frame.height),*frame.resize((1,1)).getpixel((0,0))]
+
+
+def cluster(signatures):
+    """Greedy groups. One of four 16-bit bands must match within distance three."""
+    buckets={}
+    groups={}
+    for i,(bits,aspect,*color) in signatures.items():
+        b.notify('checkpoint')
+        keys=[(k,(bits>>(16*k)) & 65535) for k in range(4)]
+        matched=None
+        seen=set()
+        for key in keys:
+            for j in buckets.get(key,()):
+                if j in seen:
+                    continue
+                seen.add(j)
+                other,ratio,*rgb=signatures[j]
+                if (abs(aspect-ratio)<=4 and (bits^other).bit_count()<=3
+                        and max(abs(a-b) for a,b in zip(rgb,color))<=22):
+                    matched=j
+                    break
+            if matched is not None:
+                break
+        if matched is None:
+            for key in keys:
+                buckets.setdefault(key,[]).append(i)
+        else:
+            groups.setdefault(matched,[matched]).append(i)
+    return sorted(groups.values(),key=len,reverse=True)
+
+
+def details(path):
+    b.check(Image,'当前缺少 Pillow。')
+    try:
+        with decoders, Image.open(path) as im:
+            data=im.getexif()
+            sub=data.get_ifd(34665) if 34665 in data else {}
+            rows=[['格式',im.format or '未知'],['分辨率',f'{im.width} × {im.height}']]
+            for key,label in [(271,'厂商'),(272,'相机型号'),(42036,'镜头'),(36867,'拍摄时间'),
+                              (33434,'曝光时间'),(33437,'光圈'),(34855,'ISO'),(37386,'焦距'),
+                              (41989,'等效焦距'),(274,'方向'),(305,'软件')]:
+                value=sub.get(key,data.get(key))
+                if value is None:
+                    continue
+                text=str(value).strip()[:160]
+                if key==33434 and hasattr(value,'denominator'):
+                    text=f'{value.numerator}/{value.denominator} 秒'
+                elif key in (37386,41989):
+                    text+=' mm'
+                elif key==33437:
+                    text='f/'+text
+                rows.append([label,text])
+            if 34853 in data:
+                rows.append(['GPS','含定位信息（默认隐藏坐标）'])
+            return dict(rows=rows)
+    except Exception as exc:
+        raise ValueError('无法读取此文件的 EXIF 信息。') from exc

@@ -154,7 +154,7 @@ function showDialog(heading, body) {
 }
 const close = () => $('dialog').close()
 const introductions={
-  settings:'管理外观、窗口和备份偏好。',home:'',phone:'管理 USB 连接，查看手机电量和存储空间。',gallery:'离线浏览当前备份中的照片，预览不会修改原图。',stats:'查看相册占用、备份覆盖率和待备份文件。',history:'查看备份批次、历史版本和回收区。',search:'搜索当前原图和旧版归档，恢复时另存副本。',tools:'检查数据安全、管理副本或调整传输设置。'
+  settings:'管理外观、窗口和备份偏好。',home:'',phone:'管理 USB 连接，查看手机电量和存储空间。',gallery:'离线浏览当前备份中的照片和视频，预览不会修改原图。',stats:'查看相册占用、备份覆盖率和待备份文件。',history:'查看备份批次、历史版本和回收区。',search:'搜索当前原图和旧版归档，恢复时另存副本。',tools:'检查数据安全、管理副本或调整传输设置。'
 }
 function openMenu(open) {
   $('aside').classList.toggle('expanded',open)
@@ -181,7 +181,7 @@ function go(next) {
   revision = ''
   paint()
   window.scrollTo(0, 0)
-  if (next==='gallery' && !state.album && !state.busy) start('album').catch(e=>toast(e.message))
+  if (next==='gallery' && !state.album && !state.busy) start('album',{videos:true}).catch(e=>toast(e.message))
   if (next==='stats' && !state.stats && !state.busy) start('stats').catch(e=>toast(e.message))
 }
 async function update(op = 'state', data = {}) {
@@ -197,7 +197,7 @@ async function update(op = 'state', data = {}) {
   if (state?.space && state.space!==next.space && reportData?.id===state.space && $('dialog').open && $('#detailRows')) close()
   if (state?.album && state.album!==next.album) {
     album=null
-    photoQ=photoMonth=''
+    photoQ=photoMonth=photoFilter=''
     photoStart=0
     if ($('#largePhoto')) close()
   }
@@ -579,37 +579,62 @@ function libraryTools() {
   ${toolRow('clock','历史版本与回收区','按时间和路径浏览多个版本、查看变更记录，或批量另存。',`<div class="actions">${button('versions','历史版本','secondary','',disabled())}${button('bin','回收区','link','',disabled())}</div>`)}
   </section>`
 }
+let photoFilter='',groupByPhoto=new Map()
 let album, photoRows=[], photoStart=0, photoQ='', photoMonth='', photoOrder='new', photoIndex=0
 function galleryPage() {
   const head=`<section class="panel"><div class="headline"><h2>本地相册</h2><div class="actions">
     ${button('reloadAlbum','刷新','secondary','refresh',disabled())}
+    ${button('similar','查找相似照片','secondary','search',disabled())}
     ${button('readDates','读取拍摄时间','secondary','clock',disabled())}
     ${button('open','打开目录','link','folder',state.storage?.exists?'':'disabled')}</div></div>`
   if (state.busy || !state.album || state.album!==album?.id)
     return head+`<p>${state.busy?'任务结束后可浏览。':'刷新后浏览当前备份中的照片。'}</p></section>`
   if (!album.items.length) return head+empty('还没有已备份的照片','选择含目录式备份的文件夹，或先完成一次备份。')+'</section>'
-  const months=[...new Set(album.items.map(r=>r[2].slice(0,7)).filter(Boolean))].sort().reverse()
+  const counts=new Map()
+  for(const r of album.items){
+    const m=r[2].slice(0,7)
+    if(m) counts.set(m,(counts.get(m)||0)+1)
+  }
+  const months=[...counts.keys()].sort().reverse()
+  groupByPhoto=new Map()
+  album.groups.forEach((members,id)=>members.forEach(i=>groupByPhoto.set(i,id+1)))
+  const filters=[['','全部媒体'],['photos','仅照片'],['videos','仅视频'],['large','大于 100 MB'],
+    ...[...new Set(album.origins)].map(origin=>[origin,origin])]
+  if(album.analyzed) filters.push(['similar','相似照片 · '+album.groups.length+' 组'])
+  if(!filters.some(([id])=>id===photoFilter)) photoFilter=''
+  const videoCount=album.kinds.filter(t=>t==='视频').length
   if (!months.includes(photoMonth)) photoMonth=''
-  return head+`<p class="sub">${num(album.items.length)} 张照片 · ${num(album.items.filter(r=>r[3]).length)} 张有拍摄时间，其余按修改时间显示。首次读取拍摄时间可能较久。</p>
+  return head+`<p class="sub">${num(album.items.length-videoCount)} 张照片 · ${num(videoCount)} 个视频 · ${num(album.items.filter(r=>r[3]).length)} 张有拍摄时间，其余按修改时间显示。首次读取拍摄时间可能较久。</p>
     ${!album.decoder?'<p class="alert error">当前 Python 缺少 Pillow，无法生成预览。</p>':''}
-    <div class="searchbar space"><input id="photoQ" type="search" aria-label="搜索相册" placeholder="搜索文件名或目录" value="${esc(photoQ)}">
+    ${album.analyzed?`<div class="alert">找到 ${num(album.groups.length)} 组相似照片，跳过 ${num(album.skipped)} 张无法解析的照片。分组仅供人工比对。${button('showSimilar','查看分组','link')}</div>`:''}
+    <div class="timeline" aria-label="按月浏览">${months.map((m,i)=>`<button class="secondary" aria-pressed="${photoMonth===m}" data-act="timeline" data-i="${i}">${esc(m)} <small>${num(counts.get(m))}</small></button>`).join('')}</div>
+    <div class="searchbar space">
+    ${selectList('photoFilter','智能相册',filters,photoFilter)}
+    <input id="photoQ" type="search" aria-label="搜索相册" placeholder="搜索文件名或目录" value="${esc(photoQ)}">
     ${selectList('photoMonth','筛选月份',[['','全部月份'],...months.map(m=>[m,m])],photoMonth)}
     ${selectList('photoOrder','照片排序',[['new','最新在前'],['old','最早在前'],['big','最大在前']],photoOrder)}</div>
     <div id="photos"></div></section>`
 }
+function highlightMonth(){
+  document.querySelectorAll('.timeline button').forEach((el,i)=>el.setAttribute('aria-pressed',String($('#photoMonth').options[i+1].value===photoMonth)))
+}
 function drawPhotos() {
   if (!$('#photos')) return
   const q=photoQ.toLowerCase().trim()
-  photoRows=album.items.map((r,i)=>i).filter(i=>album.items[i][0].toLowerCase().includes(q) && album.items[i][2].startsWith(photoMonth))
+  const matches=i=>!photoFilter||photoFilter===album.origins[i]||
+    (photoFilter==='photos'&&album.kinds[i]==='照片')||(photoFilter==='videos'&&album.kinds[i]==='视频')||
+    (photoFilter==='large'&&album.items[i][1]>100000000)||(photoFilter==='similar'&&groupByPhoto.has(i))
+  photoRows=album.items.map((r,i)=>i).filter(i=>matches(i)&&album.items[i][0].toLowerCase().includes(q) && album.items[i][2].startsWith(photoMonth))
   photoRows.sort((a,b)=>photoOrder==='big'?album.items[b][1]-album.items[a][1]:
     album.items[a][2].localeCompare(album.items[b][2])*(photoOrder==='old'?1:-1))
+  if(photoFilter==='similar') photoRows.sort((a,b)=>groupByPhoto.get(a)-groupByPhoto.get(b))
   if (photoStart>=photoRows.length) photoStart=0
   const page=photoRows.slice(photoStart,photoStart+30)
-  $('#photos').innerHTML=`<p class="sub">匹配 ${num(photoRows.length)} 张</p>${photoRows.length?'':empty('没有匹配的照片','尝试更换月份或清空搜索条件。')}<div class="photo-grid">`+
+  $('#photos').innerHTML=`<p class="sub">匹配 ${num(photoRows.length)} 项</p>${photoRows.length?'':empty('没有匹配的照片','尝试更换月份或清空搜索条件。')}<div class="photo-grid">`+
     page.map((i,k)=>{
       const [name,n,stamp]=album.items[i]
       return `<button data-act="photo" data-i="${photoStart+k}" title="${esc(name)}"><span class="photo-box" data-index="${i}">加载中</span>
-        <b>${esc(name.split('/').pop())}</b><small>${esc(stamp.slice(0,10))} · ${size(n)}</small></button>`
+        <b>${photoFilter==='similar'?'第 '+groupByPhoto.get(i)+' 组 · ':''}${esc(name.split('/').pop())}</b><small>${esc(stamp.slice(0,10))} · ${size(n)}</small></button>`
     }).join('')+'</div>'+paging(photoStart,photoRows.length,30).replace('data-act="prev"','data-act="photoPrev"').replace('data-act="next"','data-act="photoNext"')
   const queue=[...document.querySelectorAll('.photo-box')]
   async function load() {
@@ -623,6 +648,18 @@ function drawPhotos() {
 }
 async function fillPhoto(box,index,large) {
   try {
+    if(album.kinds[index]==='视频'){
+      if(!large){box.textContent='▶  视频';return}
+      const r=await call('video',{id:album.id,index})
+      if(!box.isConnected) return
+      const video=document.createElement('video')
+      video.controls=true
+      video.preload='metadata'
+      video.onerror=()=>{box.textContent='当前浏览器无法播放此格式，请从备份目录打开原件。'}
+      video.src=r.url
+      box.replaceChildren(video)
+      return
+    }
     const r=await call('photo',{id:album.id,index,large})
     if (!box.isConnected) return
     const url=URL.createObjectURL(new Blob([Uint8Array.from(atob(r.data),c=>c.charCodeAt(0))],{type:'image/jpeg'}))
@@ -637,14 +674,20 @@ function lightbox(index) {
   if (index<0 || index>=photoRows.length || state.album!==album?.id) return
   photoIndex=index
   const i=photoRows[index], [name,n,stamp,taken]=album.items[i]
-  showDialog('照片预览',`<div id="largePhoto">正在读取…</div><p class="photo-path">${esc(name)}</p>
+  const video=album.kinds[i]==='视频'
+  showDialog(video?'视频预览':'照片预览',`<div id="largePhoto">正在读取…</div><p class="photo-path">${esc(name)}</p>
    <p class="sub">${taken?'拍摄':'修改'}时间 ${esc(stamp)} · ${size(n)}</p>
+   ${video?'':'<details id="exif"><summary>EXIF 与图片信息</summary><div>读取中…</div></details>'}
    <div class="between">${button('backPhoto','上一张','secondary','',index?'':'disabled')}
    <small>${index+1} / ${photoRows.length}</small>${button('forwardPhoto','下一张','secondary','',index+1<photoRows.length?'':'disabled')}</div>`)
   fillPhoto($('#largePhoto'),i,true)
+  const detail=$('#exif div')
+  if(detail) call('exif',{id:album.id,index:i}).then(r=>{
+    detail.innerHTML=r.rows.map(([key,value])=>`<div class="entry"><small>${esc(key)}</small><b>${esc(value)}</b></div>`).join('')
+  }).catch(e=>{detail.textContent=e.message})
 }
 document.addEventListener('keydown',e=>{
-  if ($('#largePhoto') && ['ArrowLeft','ArrowRight'].includes(e.key)) {
+  if ($('#largePhoto') && e.target.tagName!=='VIDEO' && ['ArrowLeft','ArrowRight'].includes(e.key)) {
     e.preventDefault()
     lightbox(photoIndex+(e.key==='ArrowLeft'?-1:1))
   }
@@ -1266,8 +1309,23 @@ async function handle(act, i) {
       close()
       return start('applyRescue',{report})
     }
-    case 'reloadAlbum': return start('album')
-    case 'readDates': return start('album',{dates:true})
+    case 'similar': return start('album',{videos:true,similar:true})
+    case 'showSimilar':
+      photoQ=photoMonth=''
+      photoFilter='similar'
+      photoStart=0
+      revision=''
+      return paint()
+    case 'timeline': {
+      const month=$('#photoMonth').options[i+1].value
+      photoMonth=photoMonth===month?'':month
+      $('#photoMonth').value=photoMonth
+      photoStart=0
+      drawPhotos()
+      return highlightMonth()
+    }
+    case 'reloadAlbum': return start('album',{videos:true})
+    case 'readDates': return start('album',{dates:true,videos:true})
     case 'photoPrev': case 'photoNext':
       photoStart+=act==='photoPrev'?-30:30
       drawPhotos()
@@ -1583,9 +1641,11 @@ document.addEventListener('click', (e) => {
   if (el.dataset.act) handle(el.dataset.act, Number(el.dataset.i)).catch((e) => toast(e.message))
 })
 document.addEventListener('change', (e) => {
-  if (['photoMonth','photoOrder'].includes(e.target.id)) {
+  if (['photoMonth','photoOrder','photoFilter'].includes(e.target.id)) {
+    photoFilter=$('#photoFilter').value
     photoMonth=$('#photoMonth').value
     photoOrder=$('#photoOrder').value
+    highlightMonth()
     photoStart=0
     drawPhotos()
   }

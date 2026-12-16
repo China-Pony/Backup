@@ -1,5 +1,6 @@
 """Private, loopback-only browser interface. Run with Python 3.13 on Windows."""
 import json
+import hmac
 import os
 from pathlib import Path
 import re
@@ -18,6 +19,24 @@ ASSETS = {'/': ('index.html','text/html'), '/app.js': ('app.js','text/javascript
           '/logo.svg': ('logo.svg','image/svg+xml')}
 
 
+def video_url(server,album,index):
+    route=f'/video/{album}/{index}'
+    sig=hmac.digest(server.token.encode(),route.encode(),'sha256').hex()
+    return route+'/'+sig
+
+
+def byte_range(header,size):
+    if header is None:
+        return 0,size
+    m=re.fullmatch(r'bytes=(\d{0,20})-(\d{0,20})',header)
+    if m and (m[1] or m[2]):
+        start=int(m[1]) if m[1] else max(0,size-int(m[2]))
+        stop=min(size,int(m[2])+1) if m[1] and m[2] else size
+        if start<stop:
+            return start,stop
+    raise ValueError('无效视频范围。')
+
+
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -34,7 +53,52 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(data)
 
+    def stream(self,album,index):
+        if (self.headers.get('Sec-Fetch-Site','same-origin')!='same-origin'
+                or not secrets.compare_digest(self.path,video_url(self.server,album,index))):
+            return self.send_bytes(403,b'{}')
+        try:
+            stream=self.server.controller.video_file(album,index)
+        except (OSError,ValueError):
+            return self.send_bytes(404,b'{}')
+        with stream:
+            size=os.fstat(stream.fileno()).st_size
+            header=self.headers.get('Range')
+            try:
+                start,stop=byte_range(header,size)
+            except ValueError:
+                self.send_response(416)
+                self.send_header('Content-Range',f'bytes */{size}')
+                self.end_headers()
+                return
+            mime={'.webm':'video/webm','.mov':'video/quicktime','.mkv':'video/x-matroska',
+                  '.mp4':'video/mp4','.m4v':'video/mp4','.3gp':'video/3gpp'}
+            self.send_response(206 if header else 200)
+            self.send_header('Content-Type',mime.get(Path(stream.name).suffix.lower(),'application/octet-stream'))
+            self.send_header('Content-Length',str(stop-start))
+            self.send_header('Cache-Control','no-store')
+            self.send_header('Cross-Origin-Resource-Policy','same-origin')
+            self.send_header('X-Content-Type-Options','nosniff')
+            self.send_header('Accept-Ranges','bytes')
+            if header:
+                self.send_header('Content-Range',f'bytes {start}-{stop-1}/{size}')
+            self.end_headers()
+            stream.seek(start)
+            try:
+                self.connection.settimeout(30)
+                while start<stop:
+                    block=stream.read(min(stop-start,262144))
+                    if not block:
+                        break
+                    self.wfile.write(block)
+                    start+=len(block)
+            except OSError:
+                return  # A seek or closed preview cancels the previous request.
+
     def do_GET(self):
+        match=re.fullmatch('/video/([0-9a-f]{24})/([0-9]{1,10})/[a-f0-9]{64}',self.path)
+        if match and self.headers.get('Host')==self.server.host:
+            return self.stream(match[1],int(match[2]))
         if self.headers.get('Host') != self.server.host or self.path not in ASSETS:
             return self.send_bytes(404, b'{}')
         name, mime = ASSETS[self.path]
@@ -64,6 +128,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError('请求格式错误。')
             self.server.last_seen = time.monotonic()
             result = self.server.controller.api(data)
+            if data.get('op')=='video':
+                result['url']=video_url(self.server,data['id'],data['index'])
             raw = json.dumps(result, ensure_ascii=False).encode()
         except (ValueError, TypeError, OSError, KeyError) as exc:
             return self.send_bytes(400, json.dumps(dict(error=str(exc))).encode())

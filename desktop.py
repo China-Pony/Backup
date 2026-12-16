@@ -791,10 +791,11 @@ class Controller:
             return '已按核验清单完成恢复，请全面检查备份。'
         if kind=='album':
             volume=destinations.check(b.ROOT,self.volume)
-            report=gallery.scan(self.settings.with_name('photo-dates.json'),params.get('dates') is True)
+            report=gallery.scan(self.settings.with_name('photo-dates.json'),params.get('dates') is True,
+                                params.get('videos') is True,params.get('similar') is True)
             destinations.check(b.ROOT,volume)
             self.save_report('album',report)
-            return f"相册已更新，共 {len(report['items'])} 张照片。"
+            return f"相册已更新，共 {len(report['items'])} 项媒体。"
         if kind in ('stats','space'):
             return self.insights_job(kind,params)
         if kind in ('compare','migrate','versions','recoverVersions','purge'):
@@ -806,13 +807,6 @@ class Controller:
                                              Path(plan['path']).anchor)
                 self.save_report('transfer',plan)
                 return '比较完成，请核对目标位置和差异。'
-            if kind=='applyRescue':
-                r=self.reports.get('rescue')
-                b.check(r and r['id']==params.get('report') and r['count'],'请重新核验恢复清单。')
-                self.reports.clear()
-                self.preview=None
-                self.update(preview=None,album=None,versions=None,transfer=None,audit=None,rescue=None)
-                self.invalidate_insights()
             if kind=='migrate':
                 plan=self.reports['transfer']
                 migration.execute(plan)
@@ -1028,6 +1022,12 @@ class Controller:
         b.check(data.get('locationId', self.state['locationId']) == self.state['locationId'],
                 '保存位置已变化，请刷新页面并重新确认。')
 
+    def video_file(self,album,index):
+        with self.lock:
+            self.api(dict(op='video',id=album,index=index))
+            entry=self.reports['album']['entries'][index]
+            return gallery.photo_path(entry).open('rb')
+
     def policy(self,data):
         self.check_location(data)
         b.check(not self.busy and not self.power.pending,'请先等待当前操作结束。')
@@ -1096,7 +1096,7 @@ class Controller:
                 self.check_location(data)
                 b.check(not self.busy,'请等待当前任务结束。')
                 return dict(rows=disaster.history(disaster.root_of(data['root'])))
-        if op in ('tasks','preferences','cancelPower','photo'):
+        if op in ('tasks','preferences','cancelPower','photo','exif','video'):
             with self.lock:
                 self.check_location(data)
                 if op=='tasks':
@@ -1124,6 +1124,12 @@ class Controller:
                 entry=report['entries'][index]
                 # Resolve against the selected root before releasing the controller lock.
                 path=gallery.photo_path(entry)
+                if op=='video':
+                    b.check(report['kinds'][index]=='视频','请选择视频。')
+                    return dict(size=entry[1])
+                b.check(report['kinds'][index]=='照片','请选择照片。')
+            if op=='exif':
+                return gallery.details(path)
             return gallery.render(path,data.get('large') is True)
         if op=='picture':
             with self.lock:

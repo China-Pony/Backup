@@ -158,3 +158,71 @@ class WindowTests(ReleaseFixture):
             tray.events.put('quit')
             self.assertEqual(tray.tick(self.c,'test'),'quit')
             self.assertTrue(self.c.exiting)
+
+class GalleryTests(ReleaseFixture):
+    def album(self,**params):
+        s=self.job('album',videos=True,**params)
+        return self.c.api(dict(op='report',kind='album',id=s['album']))
+
+    def test_clusters(self):
+        import gallery
+        self.assertEqual(gallery.cluster({0:[0,100,0,0,0],1:[7,101,4,4,4],
+                                          2:[15,100,0,0,0],3:[0,100,255,0,0]}),[[0,1]])
+
+    def test_gallery_details(self):
+        import gallery
+        import io
+        if not gallery.Image:
+            self.skipTest('requires Pillow')
+        meta=gallery.Image.Exif()
+        meta[272]='test camera'
+        for n,color in [(self.camera,'green'),('DCIM/Camera/b.jpg','green'),('Pictures/blue.jpg','blue')]:
+            image=gallery.Image.new('RGB',(400,300),color)
+            out=io.BytesIO()
+            image.save(out,'JPEG',quality=89 if n==self.camera else 78,exif=meta)
+            self.phone.files[n]=out.getvalue()
+        self.apply()
+        r=self.album(similar=True)
+        self.assertEqual(len(r['groups']),1)
+        self.assertEqual(len(r['groups'][0]),2)
+        self.assertEqual(r['skipped'],1)
+        self.assertIn('微信',r['origins'])
+        index=r['groups'][0][0]
+        details=self.c.api(dict(op='exif',id=r['id'],index=index))
+        self.assertEqual(dict(details['rows'])['相机型号'],'test camera')
+        self.assertEqual((self.live/self.camera).read_bytes(),self.phone.files[self.camera])
+        self.assertEqual(self.album(similar=True)['groups'],r['groups'])
+
+    def test_range_and_expiry(self):
+        import app
+        import json
+        import http.client
+        import threading
+        self.phone.files['DCIM/Camera/movie.mp4']=b'0123456789'
+        self.apply()
+        r=self.album()
+        server=self.enterContext(app.make_server(self.c))
+        thread=threading.Thread(target=server.serve_forever,args=(.05,),daemon=True)
+        thread.start()
+        self.addCleanup(server.shutdown)
+        def request(path,headers=None,body=None):
+            conn=http.client.HTTPConnection(server.host,timeout=5)
+            try:
+                conn.request('POST' if body else 'GET',path,body=body,headers=headers or {})
+                res=conn.getresponse()
+                return res.status,res.read()
+            finally:
+                conn.close()
+        payload=json.dumps(dict(op='video',id=r['id'],index=r['kinds'].index('视频')))
+        headers={'Origin':'http://'+server.host,'X-Session':server.token,'Content-Type':'application/json'}
+        code,raw=request('/api',headers,payload)
+        self.assertEqual(code,200,raw)
+        url=json.loads(raw)['url']
+        self.assertNotIn(server.token,url)
+        self.assertEqual(request(url,{'Range':'bytes=2-4'}),(206,b'234'))
+        self.assertEqual(request(url,{'Range':'bytes=-3'}),(206,b'789'))
+        self.assertEqual(request(url,{'Range':'bytes=99-'})[0],416)
+        self.assertEqual(request(url,{'Sec-Fetch-Site':'cross-site'})[0],403)
+        self.assertEqual(request(url[:-1]+('1' if url[-1]=='0' else '0'))[0],403)
+        self.album()
+        self.assertEqual(request(url)[0],404)
