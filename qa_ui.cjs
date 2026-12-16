@@ -31,7 +31,7 @@ async function check() {
     await page.locator('[data-act=scan]').first().waitFor()
     for (const width of [320,375,768,820,1024,1440]) {
       await page.setViewportSize({width,height:width>1024?960:800})
-      for (const view of ['home','phone','search','history','tools','stats','gallery']) {
+      for (const view of ['home','phone','search','history','tools','stats','gallery','settings']) {
         if(width<=800) await page.locator('#menu').click()
         await page.locator('[data-nav='+view+']').click()
         await page.locator('#page[data-view='+view+']').waitFor()
@@ -51,6 +51,15 @@ async function check() {
         }
       }
     }
+    await page.selectOption('#theme','dark')
+    await page.locator('html.dark').waitFor()
+    await layout('dark theme')
+    await click('wizard')
+    await page.locator('dialog [data-act=wizard]').last().click()
+    await page.locator('dialog [data-act=wizard]').last().click()
+    await page.locator('dialog [data-act=finishWizard]').click()
+    await page.selectOption('#theme','light')
+    await page.locator('html:not(.dark)').waitFor()
     await page.locator('[data-nav=home]').click()
     await click('scan')
     await page.locator('#shutdown').waitFor()
@@ -114,7 +123,7 @@ async function check() {
     await page.locator('#page .empty').waitFor()
     await layout('empty gallery')
     assert.deepEqual(errors,[])
-    console.log('Edge UI passed: 7 views, 6 widths, dialogs and simulated backup.')
+    console.log('Edge UI passed: 8 views, 6 widths, dialogs and simulated backup.')
   } finally {
     await browser.close()
   }

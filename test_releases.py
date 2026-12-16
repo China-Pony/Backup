@@ -125,3 +125,36 @@ class PolicyTests(ReleaseFixture):
         self.c.next_patrol=0
         self.c.trigger_patrol()
         self.assertIs(self.c.worker,previous)
+
+class WindowTests(ReleaseFixture):
+    def test_desktop_preferences(self):
+        import desktop
+        self.assertFalse(self.c.state['tray'])
+        self.c.api(dict(op='appearance',theme='dark',standalone=False,welcome=False,tray=True))
+        restored=desktop.Controller(self.c.settings)
+        self.assertEqual(restored.state['theme'],'dark')
+        self.assertTrue(restored.state['tray'])
+        self.assertFalse(restored.state['standalone'])
+        self.assertFalse(restored.state['welcome'])
+        self.assertFalse(restored.state['automatic'])
+        with self.assertRaises(ValueError):
+            self.c.api(dict(op='appearance',theme='unknown'))
+
+    def test_window_fallback_and_tray(self):
+        import windowing
+        from unittest.mock import Mock
+        with patch.object(windowing.webbrowser,'open',return_value=True) as browser:
+            self.assertTrue(windowing.open_window('test',False))
+            browser.assert_called_once_with('test')
+            tray=windowing.Tray()
+            tray.proc=Mock()
+            tray.proc.poll.return_value=None
+            self.c.update(tray=True,standalone=False)
+            self.c.busy=True
+            tray.events.put('quit')
+            self.assertEqual(tray.tick(self.c,'test'),'active')
+            self.assertFalse(self.c.exiting)
+            self.c.busy=False
+            tray.events.put('quit')
+            self.assertEqual(tray.tick(self.c,'test'),'quit')
+            self.assertTrue(self.c.exiting)

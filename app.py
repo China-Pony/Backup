@@ -6,7 +6,7 @@ import re
 import secrets
 import sys
 import time
-import webbrowser
+import windowing
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from desktop import Controller
@@ -94,20 +94,35 @@ def launch():
             url = lock.read().decode('ascii')
             if not re.fullmatch(r'http://127\.0\.0\.1:\d{1,5}/#[0-9a-f]{64}', url):
                 raise RuntimeError('窗口正在启动，请稍后再试。')
-            webbrowser.open(url)
+            pref=runtime/'settings.json'
+            options=json.loads(pref.read_text(encoding='utf8')) if pref.exists() else {}
+            windowing.open_window(url,options.get('standalone',True))
             return
         controller = Controller()
         with make_server(controller) as server:
             lock.truncate(0)
             lock.write(b' '+server.url.encode('ascii'))
             lock.flush()
+            tray=windowing.Tray()
             try:
                 controller.start({'kind':'refresh'})
-                if not webbrowser.open(server.url):
+                if not windowing.open_window(server.url,controller.state['standalone']):
                     raise RuntimeError('请先设置默认浏览器。')
-                while controller.busy or time.monotonic() - server.last_seen < 240:
+                while True:
+                    mode=tray.tick(controller,server.url)
+                    idle=time.monotonic()-server.last_seen
+                    if mode=='quit' or (not mode and not controller.busy and idle>=240):
+                        break
+                    if mode and idle>12 and not controller.busy:
+                        with controller.lock:
+                            if controller.power.pending:
+                                if idle>75:
+                                    controller.api(dict(op='cancelPower'))
+                            elif controller.auto_device or controller.state['patrol']:
+                                controller.ping()
                     server.handle_request()
             finally:
+                tray.close()
                 lock.truncate(0)
 
 

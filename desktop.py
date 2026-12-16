@@ -164,6 +164,7 @@ class Controller:
         self.auto_device = pref.get('autoDevice') if self.volume else None
         self.auto_seen = False
         self.next_auto = 0
+        self.exiting=False
         self.profiles=pref.get('profiles',{})
         self.next_patrol=0
         self.activity = pref.get('activity',{})
@@ -186,6 +187,8 @@ class Controller:
         self.last_ping = self.last_detail = 0
         self.connected = None
         self.state = dict(**self.location_fields(), sources=b.ROOTS.split(), connection='checking',
+                          tray=pref.get('tray') is True,trayStatus='',standalone=pref.get('standalone',True),
+                          theme=pref.get('theme','system'),welcome=pref.get('welcome',not self.settings.exists()),
                           rules=policies.rules(pref.get('rules',{})),patrol=pref.get('patrol',0),
                           mode='mirror' if pref.get('mode') == 'mirror' else 'append',
                           phone={}, paused=False,
@@ -210,6 +213,7 @@ class Controller:
         prefs.update(destinationVolume=self.volume, autoDevice=self.auto_device,activity=self.activity)
         prefs.update({k:self.state[k] for k in ('interval','batteryMin','chargingOnly','remind','alerts','limit')})
         prefs.update(profiles=self.profiles,rules=self.state['rules'],patrol=self.state['patrol'])
+        prefs.update({key:self.state[key] for key in ('theme','welcome','standalone','tray')})
         prefs.update(changes)
         self.settings.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.settings.with_suffix('.tmp')
@@ -552,7 +556,7 @@ class Controller:
                          'audit','repair','omissions','duplicates','auto','compare','migrate',
                          'versions','recoverVersions','purge','stats','space','album','rescue','applyRescue','ruleTest'), '无效任务。')
         with self.lock:
-            b.check(not self.busy, '请等待当前任务结束。')
+            b.check(not self.exiting and not self.busy, '请等待当前任务结束。')
             self.check_location(params)
             b.check(not self.power.pending,'请先取消关机倒计时。')
             if kind=='applyRescue':
@@ -1075,6 +1079,15 @@ class Controller:
 
     def api(self, data):
         op = data.get('op')
+        if op=='appearance':
+            with self.lock:
+                self.check_location(data)
+                options={k:data[k] for k in ('theme','welcome','standalone','tray') if k in data}
+                b.check(all((v in ('system','light','dark') if k=='theme' else type(v)==bool)
+                            for k,v in options.items()),'无效的桌面设置。')
+                self.write_settings(**options)
+                self.update(**options)
+                return self.snapshot()
         if op in ('exportPolicy','importPolicy','setRules','savePhone','forgetPhone','usePhone','patrol'):
             with self.lock:
                 return self.policy(data)

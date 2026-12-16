@@ -368,3 +368,26 @@ input[type=radio],input[type=checkbox] {accent-color:var(--blue);width:17px;heig
 
 #patterns {width:100%;padding:12px;border:1px solid var(--line);border-radius:10px;font:inherit;resize:vertical;color:inherit;background:var(--soft)}
 dialog input,dialog select {max-width:100%;min-width:0}
+
+:root.dark {
+  color-scheme:dark;
+  --ink:#ebf1ff;--muted:#b9c7df;--subtle:#a5b5ce;--bg:#0f1624;--line:#35435a;
+  --soft:#1d2a41;--blue:#93b7ff;--deep:#b3ccff;--tint:#223963;
+  --good:#79dec0;--mint:#133b37;--warn:#ffcf8e;--amber:#46341f;--red:#ffa3ab;--pink:#4a222e;
+  --surface:#172236;--shadow:0 4px 18px #070e1e33;
+}
+.dark :is(aside,.panel,dialog,.pc-drive,.skip,.secondary,.ghost,.circle,.danger,#status,select,input:not([type=checkbox],[type=radio]),.lib-tabs .primary),
+.dark #dialogBody>.headline,.dark :is(#dialogBody,#picker,#pcPicker,#library)>.actions {
+  background:var(--surface);border-color:var(--line);box-shadow:none
+}
+.dark :is(nav button,.help,.secondary,.ghost,.circle,.hero h2,.hero .label,.hero p) {color:var(--ink)}
+.dark .hero {background:#1d3358}
+.dark .hero .ghost {background:#162848;border-color:#4a648b}
+.dark :is(.primary,.btn) {background:#345ed0;color:#fff}
+.dark :is(.primary,.btn):enabled:hover {background:#254ab1}
+.dark :is(.mode-option[aria-pressed=true],.pick:has(:checked),.alert:not(.warning,.success,.error)) {color:var(--deep);background:var(--tint)}
+.dark .alert .circle:hover {background:var(--soft)}
+.dark #toast {color:var(--bg)}
+.dark input::placeholder {color:var(--subtle)}
+.dark :is(.danger:enabled:hover,[data-act=confirmPurge]) {background:#aa3140}
+.dark progress::-webkit-progress-bar {background:#35445e}

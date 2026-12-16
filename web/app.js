@@ -112,7 +112,7 @@ const title = {
   stats: '统计中心',
   history: '备份记录',
   search: '查找与恢复',
-  tools: '备份工具',
+  tools: '备份工具', settings:'设置中心',
 }
 const disabled = () => (state.busy ? 'disabled' : '')
 const button = (act, text, css = 'secondary', symbol = '', extra = '') =>
@@ -154,7 +154,7 @@ function showDialog(heading, body) {
 }
 const close = () => $('dialog').close()
 const introductions={
-  home:'',phone:'管理 USB 连接，查看手机电量和存储空间。',gallery:'离线浏览当前备份中的照片，预览不会修改原图。',stats:'查看相册占用、备份覆盖率和待备份文件。',history:'查看备份批次、历史版本和回收区。',search:'搜索当前原图和旧版归档，恢复时另存副本。',tools:'检查数据安全、管理副本或调整传输设置。'
+  settings:'管理外观、窗口和备份偏好。',home:'',phone:'管理 USB 连接，查看手机电量和存储空间。',gallery:'离线浏览当前备份中的照片，预览不会修改原图。',stats:'查看相册占用、备份覆盖率和待备份文件。',history:'查看备份批次、历史版本和回收区。',search:'搜索当前原图和旧版归档，恢复时另存副本。',tools:'检查数据安全、管理副本或调整传输设置。'
 }
 function openMenu(open) {
   $('aside').classList.toggle('expanded',open)
@@ -287,7 +287,13 @@ function renderStorage(disk) {
   const free = $('#pc-free')
   if (free) free.textContent = disk ? gib(disk.free) : '—'
 }
+const systemDark=window.matchMedia('(prefers-color-scheme: dark)')
+function applyTheme(){
+  document.documentElement.classList.toggle('dark',state?.theme==='dark'||(state?.theme==='system'&&systemDark.matches))
+}
+systemDark.addEventListener('change',applyTheme)
 function paint() {
+  applyTheme()
   const s = state,
     j = s.job,
     disk = s.storage
@@ -346,7 +352,7 @@ function paint() {
     view,
     s.connection,
     s.phone,
-    s.locationId,
+    s.locationId,s.theme,s.welcome,s.standalone,s.tray,s.trayStatus,s.patrol,s.rules,
     s.album,s.alerts,s.limit,s.stats,s.space,s.autoNote,s.interval,s.chargingOnly,s.batteryMin,s.remind,s.activity,
     s.audit, s.omissions, s.duplicates, s.automatic, s.health?.checked, s.transfer, s.versions,
     s.storage?.exists,
@@ -373,7 +379,7 @@ function paint() {
   const focused = $('#page').contains(active) && active.id && active.id!=='page' ? active.id : ''
   const val = $('#query')?.value
   const expanded = $('.preview details')?.open && $('.preview')?.dataset.preview===s.preview?.id
-  $('#page').innerHTML = { home, phone, history: historyView, search: searchView, tools, stats:statsPage, gallery:galleryPage }[view]()
+  $('#page').innerHTML = { home, phone, history: historyView, search: searchView, tools, settings:settingsPage, stats:statsPage, gallery:galleryPage }[view]()
   if (view==='gallery') drawPhotos()
   if (keepPower && $('#shutdown')) $('#shutdown').checked=true
   if (expanded && $('.preview details')) $('.preview details').open=true
@@ -463,7 +469,8 @@ function setting(act, sym, color, title, hint) {
 function home() {
   const s=state
   const top=s.preview && !s.busy ? preview() : s.busy && s.job?.kind!=='refresh' ? '' : hero()
-  return top + `<section class="panel route">
+  const welcome=s.welcome?`<div class="alert">${icon('info')}<div class="grow">第一次备份？从连接手机到核对清单，只需三步。</div>${button('wizard','开始引导','secondary')}${button('finishWizard','跳过','link')}</div>`:''
+  return welcome + top + `<section class="panel route">
     <div class="headline"><h2>备份设置</h2>${button('original','原图备份','pill','info')}</div>
     <div class="route-grid">
       ${setting('choose','phone','blue','手机目录 · '+s.roots.length+' 个',s.roots.slice(0,3).join('、')+(s.roots.length>3?' 等':'')+'（含子目录）')}
@@ -675,6 +682,36 @@ async function ruleResult(){
   showDialog('共 '+num(r.total)+' 项，排除 '+num(r.rows.length)+' 项',itemTable(r.rows)+button('editRules','返回编辑'))
   displayItems()
 }
+function settingsPage(){
+  const s=state
+  return `<div class="tool-grid"><section class="panel"><h2>外观与窗口</h2>
+    ${toolRow('photo','界面主题','所选主题会保存在本机。',selectList('theme','界面主题',[['system','跟随系统'],['light','浅色'],['dark','深色']],s.theme))}
+    <label class="pick"><input id="standalone" type="checkbox" ${s.standalone?'checked':''}>优先使用 Edge 独立窗口</label>
+    <p class="sub">下次打开时生效，未安装 Edge 时使用默认浏览器。</p>
+    <label class="pick"><input id="tray" type="checkbox" ${s.tray?'checked':''}>关闭窗口后继续在系统托盘运行</label>
+    <p class="sub">${esc(s.trayStatus)} 仅运行你已开启的计划，右键托盘图标可退出。关机倒计时需要保持窗口打开。</p>
+    </section><section class="panel"><h2>常用设置</h2>
+    ${toolRow('shield','备份策略','管理手机、排除规则和巡检。',button('policyPanel','管理','secondary','',disabled()))}
+    ${toolRow('clock','自动备份',s.automatic?'已开启':'已关闭',button('autoSettings','计划与提醒','secondary','',disabled()))}
+    ${toolRow('speed','传输与通知',s.limit?s.limit+' MB/s':'不限速',button('prefs','设置','secondary','',disabled()))}
+    ${toolRow('help','首次备份','重新查看三步引导。',button('wizard','查看引导'))}
+    </section></div>`
+}
+document.addEventListener('change',async e=>{
+  const el=e.target
+  if(!['theme','standalone','tray'].includes(el.id)) return
+  try { await action('appearance',{[el.id]:el.id==='theme'?el.value:el.checked}) }
+  catch(err){revision='';paint();toast(err.message)}
+})
+function wizard(step=0){
+  const steps=[['连接手机','用数据线接入一部手机，打开 USB 调试，在手机上确认这台电脑。','guide','连接帮助'],
+    ['选定范围','勾选相机、微信等手机目录，选择电脑上的备份根目录。可以在概览随时调整。','choose','选择手机目录'],
+    ['核对首次备份','建议先用只增不删。点击扫描手机，核对变更和剩余容量，再开始备份。','destination','选择保存位置']]
+  const [heading,text,act,label]=steps[step]
+  showDialog((step+1)+' / 3　'+heading,`<p>${text}</p><p class="sub">${esc([statusNames[state.connection],state.roots.join('、'),state.destination][step])}</p>
+    <div class="actions">${button(act,label,'secondary','',disabled())}${step?button('wizard','上一步','link','',`data-i="${step-1}"`):''}
+    ${step===2?button('finishWizard','完成','primary'):button('wizard','下一步','primary','',`data-i="${step+1}"`)}</div>`)
+}
 function preferences() {
   showDialog('传输与通知',`<div class="between space"><b>手机传输限速</b>${selectList('speedCap','手机传输限速',[0,5,10,20,40,80].map(n=>[n,n?n+' MB/s':'不限速']),state.limit)}</div>
     <p class="sub">仅限制备份接收数据的平均速度。本地校验和复制仍按原速运行。</p>
@@ -721,7 +758,7 @@ function tools() {
 <section class="panel"><h2>传输与计划</h2>
  ${toolRow('shield','备份策略与手机方案','排除规则、设备切换、定期巡检与导入导出。',button('policyPanel','管理策略','secondary','',disabled()))}
  ${toolRow('speed','传输与通知',(s.limit?s.limit+' MB/s':'不限速')+' · Windows 通知'+(s.alerts?'已开启':'已关闭'),button('prefs','设置','secondary','',disabled()))}
- ${toolRow('refresh','自动备份与提醒',s.autoNote || '助手页面打开时生效，仅使用只增不删。',`<div class="actions">${button('autoSettings','计划与提醒','link','',disabled())}${autoSwitch()}</div>`)}
+ ${toolRow('refresh','自动备份与提醒',s.autoNote || '界面或托盘运行时生效，仅使用只增不删。',`<div class="actions">${button('autoSettings','计划与提醒','link','',disabled())}${autoSwitch()}</div>`)}
  ${toolRow('speed', '照片传输测速', '抽样测量手机读取、USB 传输和硬盘写入。测试文件不会计入备份。', button('test', '开始测速', 'secondary', '', disabled() || (!state.paused ? '' : 'disabled')))}
  ${toolRow('clock','任务日志','查看任务耗时、异常、断线和关机记录。',button('tasks','查看日志'))}
 </section>
@@ -775,7 +812,7 @@ async function spacePanel() {
 }
 function autoPanel(enable) {
   const s=state
-  showDialog('自动备份与提醒',`<p>仅在助手页面打开时运行。绑定当前手机、目录和磁盘，使用只增不删。遇到磁盘风险时跳过。</p>
+  showDialog('自动备份与提醒',`<p>仅在界面或托盘运行时执行。绑定当前手机、目录和磁盘，使用只增不删。遇到磁盘风险时跳过。</p>
     <div class="pc-summary">${esc(s.root)}</div>
     <label class="pick"><input type="checkbox" id="enableAuto" ${enable?'checked':''}>允许自动写入备份，无需逐次确认</label>
     <div class="between space"><b>自动执行</b>${selectList('period','执行间隔',[[0,'启动或重连时'],[1,'另每 1 小时'],[6,'另每 6 小时'],[12,'另每 12 小时'],[24,'另每 24 小时']],s.interval)}</div>
@@ -1186,6 +1223,8 @@ async function handle(act, i) {
     case 'dismiss':
       hiddenMessage=JSON.stringify([state.job?.kind,state.job?.message,state.job?.status])
       return paint()
+    case 'wizard': return wizard(i||0)
+    case 'finishWizard': close();return action('appearance',{welcome:false})
     case 'policyPanel': return policyPanel()
     case 'rulesPanel': return rulesPanel()
     case 'editRules': return rulesPanel(reportData.rules)
