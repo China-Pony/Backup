@@ -129,9 +129,9 @@ def verify(meta, index=1, count=1):
         b.notify('bytes', count=done)
 
 
-def local_tree():
+def local_tree(root=None):
     files, dirs = {}, set()
-    base = safe(LIVE)
+    base = safe(LIVE,root)
     if not base.exists():
         return files, dirs
     b.check(base.is_dir(), '当前备份路径不是目录。')
@@ -476,11 +476,36 @@ def reuse_files(plan):
                 b.notify('bytes',count=done)
 
 
+HISTORY = '.index-history'
+
+
+def snapshot_index(root):
+    path = safe(INDEX,root)
+    if not path.exists():
+        return
+    state = load(root)
+    folder = safe(HISTORY,root)
+    folder.mkdir(exist_ok=True)
+    key = hashlib.sha256(resume.encode(state)).hexdigest()
+    target = safe(HISTORY+'/'+key+'.json',root)
+    if not target.exists():
+        resume.replace(target,envelope(state))
+    old = sorted((p for p in folder.iterdir() if re.fullmatch('[a-f0-9]{64}[.]json',p.name)
+                  and p!=target and not p.is_symlink()),key=lambda p:p.stat().st_mtime_ns,reverse=True)
+    for item in old[11:]:
+        try:
+            if item.stem==hashlib.sha256(resume.encode(read(item))).hexdigest():
+                item.unlink()
+        except (ValueError,KeyError,TypeError,OSError):
+            continue
+
+
 def run(plan, check_mode):
     b.ROOT.mkdir(parents=True, exist_ok=True)
     with resume.exclusive(b.ROOT), resume.stay_awake():
         rollback()
         b.check(load()['revision'] == plan.state['revision'], '备份记录已变化，请重新扫描。')
+        snapshot_index(b.ROOT)
         if plan.mode == 'mirror':
             plan.check_phone()
         point = plan.point
@@ -513,3 +538,4 @@ def run(plan, check_mode):
         if plan.remove or plan.prune or plan.new_dirs or plan.renames:
             b.notify('phase', label='整理文件夹与回收区')
             publish(plan, {}, finish=True)
+        snapshot_index(b.ROOT)

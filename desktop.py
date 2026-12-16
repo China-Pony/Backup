@@ -21,6 +21,7 @@ import task_tools
 import maintenance
 import migration
 import versions
+import disaster
 import reuse
 import folder_store as files
 import platform_tools
@@ -525,11 +526,18 @@ class Controller:
         kind = params.get('kind')
         b.check(kind in ('refresh','scan','backup','verify','restore','test','install',
                          'audit','repair','omissions','duplicates','auto','compare','migrate',
-                         'versions','recoverVersions','purge','stats','space','album'), '无效任务。')
+                         'versions','recoverVersions','purge','stats','space','album','rescue','applyRescue'), '无效任务。')
         with self.lock:
             b.check(not self.busy, '请等待当前任务结束。')
             self.check_location(params)
             b.check(not self.power.pending,'请先取消关机倒计时。')
+            if kind=='applyRescue':
+                r=self.reports.get('rescue')
+                b.check(r and r['id']==params.get('report') and r['count'],'请重新核验恢复清单。')
+                self.reports.clear()
+                self.preview=None
+                self.update(preview=None,album=None,versions=None,transfer=None,audit=None,rescue=None)
+                self.invalidate_insights()
             if kind=='migrate':
                 plan=self.reports.get('transfer')
                 b.check(plan and plan['id']==params.get('report') and not plan['warning'],'请重新比较目标位置。')
@@ -553,6 +561,8 @@ class Controller:
                 b.check(self.preview and p and p['id'] == params.get('preview')
                         and p['actions'] and not p['warning'] and p['mode'] == self.state['mode'],
                         '请先重新扫描，确认待备份清单。')
+                if p.get('danger'):
+                    b.check(params.get('safety')==p['id'],'请再次确认大批量镜像移除。')
                 if p['confirm']:
                     b.check(params.get('confirm') == p['id'], '请核对镜像移除明细并确认。')
             if kind == 'repair':
@@ -613,7 +623,7 @@ class Controller:
                 status, message = 'error', str(exc)[:800] or '任务未完成，请检查连接和磁盘。'
         finally:
             b.notify = old
-            if kind in ('backup', 'restore', 'repair', 'auto'):
+            if kind in ('backup', 'restore', 'repair', 'auto', 'applyRescue'):
                 try:
                     self.refresh_catalog()
                 except Exception as exc:
@@ -727,6 +737,18 @@ class Controller:
         return '只读检查完成，手机原件未改动。' if kind=='space' else '统计已更新。'
 
     def execute(self, kind, params):
+        if kind=='rescue':
+            device=self.phone() if params['mode']=='index' and not params.get('key') else None
+            report,self.recovery=disaster.plan(params,device)
+            self.save_report('rescue',report)
+            return f"已核验 {len(report['rows'])} 项，可执行 {report['count']} 项。"
+        if kind=='applyRescue':
+            folder=disaster.apply(**self.recovery)
+            if folder:
+                self.restored=folder
+                self.update(recovered=str(folder))
+                return f'已另存到 {folder}。'
+            return '已按核验清单完成恢复，请全面检查备份。'
         if kind=='album':
             volume=destinations.check(b.ROOT,self.volume)
             report=gallery.scan(self.settings.with_name('photo-dates.json'),params.get('dates') is True)
@@ -744,6 +766,13 @@ class Controller:
                                              Path(plan['path']).anchor)
                 self.save_report('transfer',plan)
                 return '比较完成，请核对目标位置和差异。'
+            if kind=='applyRescue':
+                r=self.reports.get('rescue')
+                b.check(r and r['id']==params.get('report') and r['count'],'请重新核验恢复清单。')
+                self.reports.clear()
+                self.preview=None
+                self.update(preview=None,album=None,versions=None,transfer=None,audit=None,rescue=None)
+                self.invalidate_insights()
             if kind=='migrate':
                 plan=self.reports['transfer']
                 migration.execute(plan)
@@ -858,6 +887,9 @@ class Controller:
                                          mode=plan.mode, actions=plan.actions, absent=len(plan.absent),
                                          remove=len(plan.recycled) if plan.mode == 'mirror' else 0,
                                          missing=len(plan.missing), prune=len(plan.prune), create=len(plan.new_dirs),
+                                         danger=bool(plan.remove) and (len(plan.remove)>=500 or
+                                             len(plan.remove)>=10 and len(plan.remove)*10>=len(plan.state['files']) or
+                                             sum(plan.state['files'][n][0] for n in plan.remove)>=20*1024**3),
                                          confirm=bool(plan.remove or plan.prune or plan.renames), extra=plan.extra,
                                          partial=b.partial_info(plan.point), fresh=fresh))
                 self.update_estimate()
@@ -958,6 +990,11 @@ class Controller:
 
     def api(self, data):
         op = data.get('op')
+        if op=='snapshots':
+            with self.lock:
+                self.check_location(data)
+                b.check(not self.busy,'请等待当前任务结束。')
+                return dict(rows=disaster.history(disaster.root_of(data['root'])))
         if op in ('tasks','preferences','cancelPower','photo'):
             with self.lock:
                 self.check_location(data)

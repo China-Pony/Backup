@@ -545,8 +545,28 @@ function phone() {
  ${toolRow('help', '连接故障排查', '找不到手机、授权窗口未出现或更换数据线后无法识别。', button('guide', '查看步骤', 'link', 'more'))}
  </section>`
 }
+async function rescuePanel(root=state.destination) {
+  let rows=[],warning=''
+  try { rows=(await call('snapshots',{root})).rows } catch(e){ warning=e.message }
+  showDialog('灾难恢复中心',`<p>指定备份根目录后，先核验内容。核验期间不会写入文件。</p>
+  <div class="searchbar"><input aria-label="备份根目录" id="resRoot" value="${esc(root)}">${button('resRefresh','读取快照')}</div>
+  <p class="sub">${esc(warning||'最近 12 份索引快照仅包含记录，恢复依赖当前原图和回收区。')}</p>
+  <p>操作 <select id="resMode"><option value="export">按快照另存文件</option><option value="repairDisk">用另一块盘修复当前备份</option><option value="index">重建损坏或丢失的索引</option></select></p>
+  <p>快照 <select id="resKey">${rows.map(([key,date])=>`<option value="${key}">${date} · ${key.slice(0,7)}</option>`).join('')}<option value="">用已连接手机重建索引</option></select></p>
+  <p>另存范围 <input id="resPrefix" placeholder="留空为全部，或 DCIM/Camera"></p>
+  <p>修复来源 <input id="resOther" placeholder="另一块盘的备份根目录"></p>
+  ${button('resCheck','开始核验','primary')}`)
+}
+async function rescueResult() {
+  const r=await call('report',{kind:'rescue',id:state.rescue})
+  const msg={index:'全部原图匹配后重建索引，保留损坏索引。',export:'仅另存匹配项到「已恢复文件」，缺失的版本会跳过。',repairDisk:'仅修复匹配项，原异常文件将隔离到回收区。'}
+  showDialog('核验完成 · 可执行 '+num(r.count)+' 项',`<p>${msg[r.mode]}</p><p class="path-pair">${esc(r.root)}<br>${esc(r.other)}</p>
+    ${itemTable(r.rows)}<div class="actions">${button('close','取消')}${r.count?button('applyRescue','确认执行','primary','',`data-report="${r.id}"`):''}</div>`)
+  displayItems()
+}
 function libraryTools() {
   return `<section class="panel"><h2>副本与历史版本</h2>
+  ${toolRow('drive','灾难恢复中心','重建索引、从另一块硬盘修复，或按时间点批量另存。',button('rescuePanel','打开','secondary','',disabled()))}
   ${toolRow('drive','多硬盘备份与迁移','比较差异，复制到第二个位置。校验通过后可切换，源文件完整保留。',
     `<div class="actions">${state.transfer?button('transferReport','查看差异','link','',disabled()):''}${button('compare','选择目标','secondary','',disabled())}</div>`)}
   ${toolRow('clock','历史版本与回收区','按时间和路径浏览多个版本、查看变更记录，或批量另存。',`<div class="actions">${button('versions','历史版本','secondary','',disabled())}${button('bin','回收区','link','',disabled())}</div>`)}
@@ -656,7 +676,7 @@ function manualBackup(preview,confirm) {
     return
   }
   close()
-  return start('backup',{preview,confirm,shutdown:false})
+  return start('backup',{preview,confirm,safety:confirm,shutdown:false})
 }
 function tools() {
   const s = state
@@ -1050,6 +1070,7 @@ async function changeList(confirm) {
      ${diff.missing.length ? `<p>两端都找不到的文件${mirror ? '，确认后仅移除备份记录' : '，请检查其他副本'}</p>
      <pre class="diff-paths">${diff.missing.map(esc).join('\n')}</pre>` : ''}
      ${mirror ? `<p class="sub">回收区位于 ${esc(state.binPath)}，不会自动清空。</p>` : ''}
+     ${confirm && p.danger ? '<label class="alert warning"><input id="mirrorSafety" type="checkbox">大批量移除，请核实手机目录均可访问。我已核对清单。</label>':''}
      <div class="actions">${button('close', confirm ? '取消' : '关闭')}
      ${confirm ? button('confirmMirror', '确认变更并执行镜像', 'primary', 'check', `data-preview="${esc(p.id)}"`) : ''}</div>`)
 }
@@ -1140,6 +1161,19 @@ async function handle(act, i) {
     case 'dismiss':
       hiddenMessage=JSON.stringify([state.job?.kind,state.job?.message,state.job?.status])
       return paint()
+    case 'rescuePanel': return rescuePanel()
+    case 'resRefresh': return rescuePanel($('#resRoot').value)
+    case 'resCheck': {
+      const params={mode:$('#resMode').value,root:$('#resRoot').value,key:$('#resKey').value,other:$('#resOther').value,prefix:$('#resPrefix').value}
+      if(params.mode==='export'&&!params.key) throw Error('请选择快照。')
+      close()
+      return runReport('rescue',rescueResult,params)
+    }
+    case 'applyRescue': {
+      const report=$('dialog [data-report]').dataset.report
+      close()
+      return start('applyRescue',{report})
+    }
     case 'reloadAlbum': return start('album')
     case 'readDates': return start('album',{dates:true})
     case 'photoPrev': case 'photoNext':
@@ -1346,9 +1380,10 @@ async function handle(act, i) {
       const {id,confirm}=$('dialog [data-act=approvePower]').dataset
       if (state.preview?.id!==id || state.busy) throw Error('备份预览已过期，请重新扫描。')
       close()
-      return start('backup',{preview:id,confirm:confirm || undefined,shutdown:true})
+      return start('backup',{preview:id,safety:confirm,confirm:confirm || undefined,shutdown:true})
     }
     case 'confirmMirror': {
+      if(state.preview?.danger&&!$('#mirrorSafety')?.checked) throw Error('请先确认大批量移除。')
       const preview = $('dialog [data-preview]').dataset.preview
       results = null
       historyPage = 0

@@ -1,0 +1,80 @@
+import shutil
+import unittest
+from unittest.mock import patch
+
+import backup as b
+import disaster
+import folder_store as fs
+import migration
+import test_folder_store as fixture
+
+
+class ReleaseFixture(unittest.TestCase):
+    setUp=fixture.FolderTests.setUp
+    select=fixture.FolderTests.select
+    job=fixture.FolderTests.job
+    scan=fixture.FolderTests.scan
+    apply=fixture.FolderTests.apply
+
+
+class RescueTests(ReleaseFixture):
+    def rescue(self,mode,**options):
+        s=self.job('rescue',mode=mode,root=str(b.ROOT),**options)
+        return self.c.api(dict(op='report',kind='rescue',id=s['rescue']))
+
+    def test_lost_index(self):
+        self.apply()
+        key=self.c.api(dict(op='snapshots',root=str(b.ROOT)))['rows'][0][0]
+        want=fs.load()
+        fs.safe(fs.INDEX).write_bytes(b'damaged')
+        r=self.rescue('index',key=key)
+        self.job('applyRescue',report=r['id'])
+        self.assertEqual(fs.load(),want)
+        with self.assertRaises(ValueError):
+            self.c.start(dict(kind='applyRescue',report=r['id']))
+        fs.safe(fs.INDEX).unlink()
+        r=self.rescue('index')
+        self.job('applyRescue',report=r['id'])
+        self.assertEqual(fs.load()['files'].keys(),want['files'].keys())
+        self.assertFalse(self.scan()['actions'])
+
+    def test_export(self):
+        self.apply()
+        key=disaster.history(b.ROOT)[0][0]
+        self.phone.files[self.camera]=b'changed version'
+        self.apply()
+        r=self.rescue('export',key=key,prefix='DCIM')
+        self.assertEqual(r['count'],1,r)
+        self.job('applyRescue',report=r['id'])
+        self.assertEqual((self.c.restored/self.camera).read_bytes(),b'original')
+        self.assertFalse((self.c.restored/self.chat).exists())
+        self.assertEqual((self.live/self.camera).read_bytes(),b'changed version')
+
+    def test_repair_and_stale_preview(self):
+        self.apply()
+        other=shutil.copytree(b.ROOT,b.ROOT.parent/'replica')
+        target=self.live/self.camera
+        target.write_bytes(b'bad')
+        with patch.object(migration,'same_disk',return_value=False):
+            r=self.rescue('repairDisk',other=str(other))
+            self.assertEqual(r['count'],1)
+            target.write_bytes(b'changed')
+            self.job('applyRescue','error',report=r['id'])
+            self.assertEqual(target.read_bytes(),b'changed')
+            r=self.rescue('repairDisk',other=str(other))
+            self.job('applyRescue',report=r['id'])
+            self.assertEqual(target.read_bytes(),b'original')
+            self.assertTrue(any(p.read_bytes()==b'changed' for p in self.bin.rglob('*.jpg')))
+
+    def test_mirror_guard(self):
+        more={'DCIM/%d.jpg'%i:b'x' for i in range(12)}
+        self.phone.files.update(more)
+        self.apply()
+        for n in more:
+            del self.phone.files[n]
+        self.select('mirror')
+        p=self.scan()
+        self.assertTrue(p['danger'])
+        with self.assertRaises(ValueError):
+            self.apply(p)
+        self.job('backup',preview=p['id'],confirm=p['id'],safety=p['id'])
