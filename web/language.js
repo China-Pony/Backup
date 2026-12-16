@@ -1,0 +1,86 @@
+'use strict'
+// Translate UI strings only. File rows, paths, user inputs and report bodies stay verbatim.
+const enLabels={
+ '相册备份':'Backup','菜单':'Menu','设备与备份':'Device & backup','本地资料库':'Library','管理':'Manage',
+ '备份概览':'Overview','手机管理':'Devices','照片浏览':'Gallery','统计中心':'Statistics','备份记录':'History',
+ '查找与恢复':'Find & restore','备份工具':'Tools','设置中心':'Settings','使用帮助':'Help','手机已连接':'Connected',
+ '未连接手机':'Disconnected','正在检测':'Checking','等待手机授权':'Waiting for approval','ADB 待配置':'Set up ADB',
+ '等待连接手机':'Waiting for phone','配置手机连接':'Set up your phone','连接手机开始备份':'Connect a phone',
+ '准备增量备份':'Ready for incremental backup','准备首次备份':'Ready for your first backup','准备镜像备份':'Ready to mirror',
+ '先扫描手机，确认文件变化、传输量和预计耗时。':'Scan your phone to review changes, transfer size and estimated time.',
+ '请连接 USB 数据线，解锁手机并允许 USB 调试。':'Connect via USB, unlock the phone and allow USB debugging.',
+ '先配置 ADB 并连接手机，即可将原图和视频备份到电脑。':'Set up ADB and connect your phone to back up original photos and videos.',
+ '扫描手机':'Scan phone','选择目录':'Choose folders','备份设置':'Backup settings','原图备份':'Original files',
+ '完整性校验':'Verification','写入后回读校验':'Read back after writing','逐文件核对手机原件':'Compare with phone',
+ '自动备份与提醒':'Automatic backup & reminders','可单独开启备份提醒':'Reminders are optional',
+ '已关闭':'Off','已开启':'On','备份模式':'Backup mode','当前备份':'Current files','回收区':'Recycle bin',
+ '只增不删':'Keep deleted files','镜像模式':'Mirror','只传新增和修改的文件，保留手机已删的原图。':'Copy new and changed files. Keep local copies after deletion on the phone.',
+ '同步所选目录，确认后将多余副本移入回收区。':'Sync selected folders. Review before moving extra copies to the recycle bin.',
+ '原图按手机目录保存，可直接打开。同名文件更新前，旧版本移入回收区。':'Originals keep their folder structure. Previous versions move to the recycle bin.',
+ '最近备份':'Recent backups','全部记录':'All backups','暂无备份记录':'No backups yet',
+ '完成首次备份后，这里会显示已保存原图的批次。':'Your backups will appear here.',
+ '管理外观、窗口和备份偏好。':'Manage appearance, windows and backup preferences.',
+ '外观与窗口':'Appearance & windows','界面主题':'Theme','所选主题会保存在本机。':'Saved on this computer.',
+ '跟随系统':'System','浅色':'Light','深色':'Dark','优先使用 Edge 独立窗口':'Open in an Edge app window',
+ '下次打开时生效，未安装 Edge 时使用默认浏览器。':'Applies next launch. Falls back to the default browser.',
+ '关闭窗口后继续在系统托盘运行':'Keep running in the system tray','常用设置':'Preferences',
+ '备份策略':'Backup policy','管理手机、排除规则和巡检。':'Devices, exclusions and scheduled checks.',
+ '自动备份':'Automatic backup','计划与提醒':'Schedule','传输与通知':'Speed & notifications','设置':'Settings',
+ '首次备份':'First backup','重新查看三步引导。':'Review setup in three steps.','查看引导':'Setup guide',
+ '启动时通过 GitHub 检查更新':'Check GitHub for updates at startup','检查更新':'Check for updates','导出诊断报告':'Export diagnostics',
+ '仅在本地导出系统版本、连接状态和任务计数，不含路径、序列号或日志正文。':'Local export only. Includes OS, connection state and task counts. No paths, serials or log messages.',
+ '备份策略与手机方案':'Device profiles','管理策略':'Policies','排除规则':'Exclusions','导入策略':'Import policy','导出策略':'Export policy',
+ '设备方案':'Device profiles','定期巡检':'Scheduled audit','保存周期':'Save schedule','保存规则':'Save rules','预览排除项':'Preview exclusions',
+ '保存当前手机':'Save phone','保存设置':'Save','USB 设备':'USB device','重新检测':'Refresh','恢复连接':'Resume',
+ '连接指南':'Connection guide','配置连接':'Set up','开始引导':'Get started','跳过':'Skip','下一步':'Next','上一步':'Back',
+ '第一次备份？从连接手机到核对清单，只需三步。':'First backup? Get started in three steps.',
+ '首次备份预览':'First backup preview','增量备份预览':'Incremental preview','镜像备份预览':'Mirror preview',
+ '断点续传预览':'Resume preview','等待确认':'Review required','已是最新':'Up to date','开始首次备份':'Start backup',
+ '开始增量备份':'Start backup','开始镜像备份':'Start mirror','核对镜像变更':'Review mirror changes','确认变更并执行镜像':'Confirm and mirror',
+ '继续备份':'Resume backup','重新扫描':'Rescan','暂停备份':'Pause','停止任务':'Stop','USB 待传数据':'Transfer size',
+ '新增文件':'New','修改文件':'Changed','已跳过':'Skipped','预计耗时':'Estimated time','更改位置':'Change location',
+ '文件与目录变更':'Changes','查看全部变更':'Review all','查看明细':'Details','查看目录明细':'Folder details',
+ '仅本次备份成功后倒计时 120 秒关机':'Shut down 120 seconds after this backup succeeds',
+ '取消关机':'Cancel shutdown','本地相册':'Gallery','刷新':'Refresh','照片':'Photos','视频':'Videos',
+ '查找相似照片':'Find similar photos','读取拍摄时间':'Read capture dates','打开目录':'Open folder',
+ '全部媒体':'All media','仅照片':'Photos','仅视频':'Videos','全部月份':'All months','最新在前':'Newest',
+ '最早在前':'Oldest','最大在前':'Largest','查看分组':'View groups','上一张':'Previous','下一张':'Next',
+ '照片预览':'Photo preview','视频预览':'Video preview','EXIF 与图片信息':'EXIF & details',
+ '副本与历史版本':'Copies & history','灾难恢复中心':'Recovery center','多硬盘备份与迁移':'Copy or migrate',
+ '历史版本与回收区':'Versions and recycle bin','选择目标':'Choose target','历史版本':'Versions',
+ '备份维护':'Maintenance','硬盘健康':'Drive health','校验所有备份':'Verify all backups','全部校验':'Verify all',
+ '媒体遗漏检查':'Missing folders','扫描遗漏':'Scan folders','整理相册':'Organize','空间释放助手':'Free space',
+ '检查空间':'Check space','重复文件检查':'Duplicates','检查重复文件':'Find duplicates','恢复照片与视频':'Restore media',
+ '进入查找':'Search','原图与元数据':'Originals and metadata','传输与计划':'Transfer & schedule',
+ '照片传输测速':'Transfer speed','开始测速':'Test speed','任务日志':'Task log','查看日志':'Show log',
+ '取消':'Cancel','关闭':'Close','打开':'Open','更改':'Change','查看':'View','应用':'Apply','完成':'Done','返回':'Back',
+ '连接帮助':'Connection help','选择手机目录':'Choose phone folders','选择保存位置':'Select destination',
+ '确认执行':'Confirm','开始核验':'Check files','检查更新…':'Checking…','发现新版本':'Update available',
+ '已是最新版本':'Up to date','下载并安装':'Download and install','下载便携包':'Download verified ZIP',
+ '重试':'Retry','确认':'Confirm','保存':'Save','搜索':'Search','上一级':'Up','下一页':'Next','上一页':'Previous',
+ '删除':'Delete','校验':'Verify','还原':'Restore','选择':'Select','更多':'More','暂停连接':'Pause connection'
+}
+let englishObserver
+function setLanguage(language) {
+  if(language!=='en'||englishObserver) return
+  document.documentElement.lang='en'
+  document.title='Backup for Android'
+  function translate(node){
+    if(node.nodeType===3){
+      const t=node.data.trim()
+      if(!t||!node.parentElement||node.parentElement.closest('pre,textarea,.photo-path,.photo-grid,.folderRow,.path-pair,#detailRows,#libRows,#exif,.entry .grow,option:not([value])')) return
+      const match=enLabels[t]||t.replace(/^手机目录 · (\d+) 个$/,'Phone folders · $1').replace(/^保存位置 · /,'Destination · ')
+      if(typeof match==='string'&&match!==t) node.data=node.data.replace(t,match)
+    }else if(node.nodeType===1){
+      for(const child of node.childNodes) translate(child)
+    }
+  }
+  translate(document.body)
+  englishObserver=new MutationObserver(records=>{
+    for(const r of records){
+      if(r.type==='characterData') translate(r.target)
+      else for(const node of r.addedNodes) translate(node)
+    }
+  })
+  englishObserver.observe(document.body,{characterData:true,childList:true,subtree:true})
+}

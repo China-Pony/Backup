@@ -16,7 +16,7 @@ import backup
 HERE = Path(__file__).resolve().parent
 ASSETS = {'/': ('index.html','text/html'), '/app.js': ('app.js','text/javascript'),
           '/style.css': ('style.css','text/css'), '/media.svg': ('media.svg','image/svg+xml'),
-          '/logo.svg': ('logo.svg','image/svg+xml')}
+          '/language.js': ('language.js','text/javascript'), '/logo.svg': ('logo.svg','image/svg+xml')}
 
 
 def video_url(server,album,index):
@@ -149,6 +149,10 @@ def make_server(controller):
 
 def launch():
     import msvcrt
+    import product
+    if product.installed():
+        import ctypes
+        ctypes.windll.kernel32.CreateMutexW(None,False,'ChinaPony.Backup.Installed')
     runtime = backup.HERE/'.local'
     runtime.mkdir(exist_ok=True)
     with (runtime/'session').open('a+b') as lock:
@@ -174,7 +178,7 @@ def launch():
                 controller.start({'kind':'refresh'})
                 if not windowing.open_window(server.url,controller.state['standalone']):
                     raise RuntimeError('请先设置默认浏览器。')
-                while True:
+                while not controller.exiting:
                     mode=tray.tick(controller,server.url)
                     idle=time.monotonic()-server.last_seen
                     if mode=='quit' or (not mode and not controller.busy and idle>=240):

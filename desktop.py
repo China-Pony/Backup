@@ -23,6 +23,7 @@ import migration
 import versions
 import disaster
 import policies
+import product
 import reuse
 import folder_store as files
 import platform_tools
@@ -165,6 +166,7 @@ class Controller:
         self.auto_seen = False
         self.next_auto = 0
         self.exiting=False
+        self.updating=threading.Lock()
         self.profiles=pref.get('profiles',{})
         self.next_patrol=0
         self.activity = pref.get('activity',{})
@@ -187,6 +189,8 @@ class Controller:
         self.last_ping = self.last_detail = 0
         self.connected = None
         self.state = dict(**self.location_fields(), sources=b.ROOTS.split(), connection='checking',
+                          version=product.VERSION,language=pref.get('language','zh'),
+                          updates=pref.get('updates') is True,
                           tray=pref.get('tray') is True,trayStatus='',standalone=pref.get('standalone',True),
                           theme=pref.get('theme','system'),welcome=pref.get('welcome',not self.settings.exists()),
                           rules=policies.rules(pref.get('rules',{})),patrol=pref.get('patrol',0),
@@ -213,7 +217,7 @@ class Controller:
         prefs.update(destinationVolume=self.volume, autoDevice=self.auto_device,activity=self.activity)
         prefs.update({k:self.state[k] for k in ('interval','batteryMin','chargingOnly','remind','alerts','limit')})
         prefs.update(profiles=self.profiles,rules=self.state['rules'],patrol=self.state['patrol'])
-        prefs.update({key:self.state[key] for key in ('theme','welcome','standalone','tray')})
+        prefs.update({key:self.state[key] for key in ('theme','welcome','standalone','tray','language','updates')})
         prefs.update(changes)
         self.settings.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.settings.with_suffix('.tmp')
@@ -1079,11 +1083,32 @@ class Controller:
 
     def api(self, data):
         op = data.get('op')
+        if op=='diagnostics':
+            with self.lock:
+                return product.diagnostics(self)
+        if op in ('checkUpdate','getUpdate'):
+            b.check(self.updating.acquire(blocking=False),'正在检查更新。')
+            try:
+                release=product.latest()
+                if op=='checkUpdate':
+                    return release
+                b.check(release['newer'] and data.get('tag')==release['tag'],'版本已变化，请重新检查。')
+                path=product.download(release,self.settings.parent/'updates')
+                with self.lock:
+                    b.check(not self.busy and not self.power.pending and not self.exiting,'请先完成任务。')
+                    if release['setup']:
+                        os.startfile(str(path))
+                        self.exiting=True
+                    else:
+                        os.startfile(str(path.parent))
+                return dict(setup=release['setup'])
+            finally:
+                self.updating.release()
         if op=='appearance':
             with self.lock:
                 self.check_location(data)
-                options={k:data[k] for k in ('theme','welcome','standalone','tray') if k in data}
-                b.check(all((v in ('system','light','dark') if k=='theme' else type(v)==bool)
+                options={k:data[k] for k in ('theme','welcome','standalone','tray','language','updates') if k in data}
+                b.check(all((v in ('system','light','dark') if k=='theme' else v in ('en','zh') if k=='language' else type(v)==bool)
                             for k,v in options.items()),'无效的桌面设置。')
                 self.write_settings(**options)
                 self.update(**options)

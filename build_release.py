@@ -1,0 +1,60 @@
+"""Build release artifacts from a clean Windows checkout."""
+from importlib import metadata
+import hashlib
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import zipfile
+
+from product import VERSION
+
+ROOT=Path(__file__).resolve().parent
+
+
+def run(*args):
+    subprocess.run(args,check=True,timeout=480,cwd=ROOT)
+
+
+def build(output):
+    compiler=shutil.which('iscc') or Path(os.environ['ProgramFiles(x86)'])/'Inno Setup 6/ISCC.exe'
+    tag='v'+VERSION
+    output.mkdir(parents=True,exist_ok=True)
+    with tempfile.TemporaryDirectory() as d:
+        root=Path(d)
+        run(sys.executable,'-m','PyInstaller','--clean','--noconfirm','--windowed','--onedir',
+            '--noupx','--name','Backup','--add-data',str(ROOT/'web')+':web','--specpath',d,
+            '--distpath',root/'dist','--workpath',root/'work','--log-level','WARN','app.py')
+        folder=root/'dist/Backup'
+        for name in ('LICENSE','使用说明.md','README.en.md'):
+            shutil.copy(ROOT/name,folder)
+        licenses=folder/'licenses'
+        licenses.mkdir()
+        shutil.copy(Path(sys.base_prefix)/'LICENSE.txt',licenses/'Python.txt')
+        for name in ('Pillow','PyInstaller'):
+            for p in metadata.files(name):
+                if '.dist-info/licenses/' in str(p):
+                    shutil.copy(p.locate(),licenses/(name+'-'+p.name))
+        out=output/f'Backup-{tag}-windows-x64.zip'
+        with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as archive:
+            for p in sorted(folder.rglob('*')):
+                if p.is_file():
+                    rel=p.relative_to(root/'dist')
+                    assert not {'.local','.git','platform-tools','__pycache__'}.intersection(rel.parts)
+                    assert p.suffix not in ('.log','.db','.sqlite')
+                    archive.write(p,rel)
+        with zipfile.ZipFile(out) as archive:
+            assert archive.testzip() is None
+            archive.extractall(root/'test')
+        run(root/'test/Backup/Backup.exe','--self-test')
+        run(compiler,'/Qp','/DReleaseVersion='+VERSION,'/DBundle='+str(folder),
+            '/DOutput='+str(output),ROOT/'installer.iss')
+        setup=output/(out.stem+'-setup.exe')
+        (output/'SHA256SUMS.txt').write_text(''.join(
+            hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n' for p in (out,setup)),encoding='ascii')
+
+
+if __name__=='__main__':
+    build(Path(sys.argv[1] if len(sys.argv)>1 else 'dist').resolve())

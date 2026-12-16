@@ -1,0 +1,22 @@
+# Backup for Android
+
+[简体中文](README.md) · [Windows x64 releases](https://github.com/China-Pony/Backup/releases/latest)
+
+Back up photos, videos and associated files to a Windows folder. Original bytes and embedded metadata are preserved. No account or cloud upload is required.
+
+## Quick start
+
+1. Install the per-user setup package or extract the portable ZIP to a writable folder. Check the download against SHA256SUMS.txt. Both builds are unsigned.
+2. Launch Backup. Go to **设置中心 → Language → English**. Navigation and primary controls are bilingual. Some detailed prompts, system errors and historical records remain in Chinese.
+3. Set up Google Platform Tools, connect one phone over USB, enable USB debugging and approve your computer. Only readable shared storage is available. Download cloud-only originals before scanning.
+4. Select phone folders and a dedicated destination. Scan, review the changes and start the backup. Keep the phone connected until verification finishes. If interrupted, reconnect the same device and scan again.
+
+## What happens when files change?
+
+**Keep deleted files** retains copies when originals disappear from your phone. **Mirror** moves extra managed files within the selected scope to a separate recycle bin after confirmation. Both preserve the phone folder layout. Never clear the bin until you have checked your other copies.
+
+Use a second physical disk for redundancy. A snapshot of the file index cannot replace missing files. Keep hidden control files and the original directory structure intact. Use Tools to check content, migrate or restore. The app never asks to delete files on your phone.
+
+Update checks are optional. The installed build can launch the installer after confirmation and SHA-256 verification. Portable builds download a verified ZIP. Preserve .local and platform-tools when migrating. The offline diagnostic export contains no paths or device serials.
+
+[Development](DEVELOPMENT.md) · [License](LICENSE) · [Report an issue](https://github.com/China-Pony/Backup/issues)

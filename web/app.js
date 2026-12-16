@@ -202,6 +202,11 @@ async function update(op = 'state', data = {}) {
     if ($('#largePhoto')) close()
   }
   state = next
+  setLanguage(state.language)
+  if(state.updates&&!checkedRelease&&!state.busy){
+    checkedRelease=true
+    checkRelease(false).catch(()=>{})
+  }
   if (view==='gallery' && state.album && state.album!==album?.id && !state.busy) {
     const report=await call('report',{kind:'album',id:state.album})
     if (stamp!==serial) return
@@ -352,7 +357,7 @@ function paint() {
     view,
     s.connection,
     s.phone,
-    s.locationId,s.theme,s.welcome,s.standalone,s.tray,s.trayStatus,s.patrol,s.rules,
+    s.locationId,s.language,s.updates,s.theme,s.welcome,s.standalone,s.tray,s.trayStatus,s.patrol,s.rules,
     s.album,s.alerts,s.limit,s.stats,s.space,s.autoNote,s.interval,s.chargingOnly,s.batteryMin,s.remind,s.activity,
     s.audit, s.omissions, s.duplicates, s.automatic, s.health?.checked, s.transfer, s.versions,
     s.storage?.exists,
@@ -725,6 +730,18 @@ async function ruleResult(){
   showDialog('共 '+num(r.total)+' 项，排除 '+num(r.rows.length)+' 项',itemTable(r.rows)+button('editRules','返回编辑'))
   displayItems()
 }
+let checkedRelease=false,releaseInfo
+async function checkRelease(manual){
+  if(manual) toast('正在检查更新…')
+  const r=await call('checkUpdate')
+  releaseInfo=r
+  if(!manual&&!r.newer) return
+  if(!manual&&$('dialog').open) return toast('发现新版本 '+r.tag)
+  showDialog('Backup '+esc(r.tag),`<p>${r.newer?'发现新版本':'已是最新版本'}</p>
+    <pre class="diff-paths">${esc(r.notes)}</pre>${r.newer?`<p>${esc(r.name)} · ${size(r.size)}</p>
+    <p class="sub">${r.setup?'校验成功后将关闭助手并启动安装程序。':'校验后打开下载目录。解压到新文件夹，保留原有配置。'}</p>
+    ${button('getUpdate',r.setup?'下载并安装':'下载便携包','primary','down',disabled())}`:''}`)
+}
 function settingsPage(){
   const s=state
   return `<div class="tool-grid"><section class="panel"><h2>外观与窗口</h2>
@@ -738,12 +755,16 @@ function settingsPage(){
     ${toolRow('clock','自动备份',s.automatic?'已开启':'已关闭',button('autoSettings','计划与提醒','secondary','',disabled()))}
     ${toolRow('speed','传输与通知',s.limit?s.limit+' MB/s':'不限速',button('prefs','设置','secondary','',disabled()))}
     ${toolRow('help','首次备份','重新查看三步引导。',button('wizard','查看引导'))}
-    </section></div>`
+    </section><section class="panel"><h2>Backup v${esc(s.version)}</h2>
+    ${toolRow('menu','语言 / Language','',selectList('language','Language',[['zh','简体中文'],['en','English']],s.language))}
+    <label class="pick"><input type="checkbox" id="updates" ${s.updates?'checked':''}>启动时通过 GitHub 检查更新</label>
+    <div class="actions">${button('checkUpdate','检查更新','secondary','refresh')}${button('diagnostics','导出诊断报告')}</div>
+    <p class="sub">仅在本地导出系统版本、连接状态和任务计数，不含路径、序列号或日志正文。</p></section></div>`
 }
 document.addEventListener('change',async e=>{
   const el=e.target
-  if(!['theme','standalone','tray'].includes(el.id)) return
-  try { await action('appearance',{[el.id]:el.id==='theme'?el.value:el.checked}) }
+  if(!['theme','standalone','tray','language','updates'].includes(el.id)) return
+  try { await action('appearance',{[el.id]:el.tagName==='SELECT'?el.value:el.checked}); if(el.id==='language') location.reload() }
   catch(err){revision='';paint();toast(err.message)}
 })
 function wizard(step=0){
@@ -872,7 +893,7 @@ let reportData, currentItems, reportOffset, shownItems
 function downloadReport() {
   const link = document.createElement('a')
   link.href = URL.createObjectURL(new Blob([JSON.stringify(reportData,null,2)], {type:'application/json'}))
-  link.download = reportData.roots?'备份策略.json':reportData.rows && !reportData.locations?'任务日志.json':reportData.locations?'空间检查报告.json':reportData.local?'相册统计.json':reportData.groups ? '重复文件报告.json' : reportData.items ? '备份变更预览.json' : '备份检查报告.json'
+  link.download = reportData.system?'Backup-diagnostics.json':reportData.roots?'备份策略.json':reportData.rows && !reportData.locations?'任务日志.json':reportData.locations?'空间检查报告.json':reportData.local?'相册统计.json':reportData.groups ? '重复文件报告.json' : reportData.items ? '备份变更预览.json' : '备份检查报告.json'
   link.click()
   setTimeout(()=>URL.revokeObjectURL(link.href),1000)
 }
@@ -929,7 +950,7 @@ async function omissionsPanel() {
 async function healthPanel(fresh=false) {
   showDialog('硬盘健康','<p>正在读取所选磁盘的健康数据…</p>')
   const h=await call('health',{fresh})
-  if (!$('dialog').open || $('#dialog-title').textContent!=='硬盘健康') return
+  if (!$('dialog').open || !['硬盘健康','Drive health'].includes($('#dialog-title').textContent)) return
   const values={'Windows 状态':h.status,'SMART 总体状态':h.smart==null?'未获取':h.smart?'通过':'未通过','温度':h.temperature==null?'未获取':h.temperature+' °C','通电时间':h.powerHours==null?'未获取':h.powerHours+' 小时','未纠正读取错误':h.errors??'未获取',...h.attributes}
   showDialog('硬盘健康',`<b>${esc(state.drive)} · 物理磁盘 ${h.number} · ${esc(h.model)}</b><p class="sub">${esc(h.checked)} · 页面打开时约每 5 分钟更新</p>
    ${h.risk?`<p class="alert error">存在风险记录。${h.hot?'当前温度达到提醒值 55 °C。':''}${esc(h.notice)}</p>`:''}
@@ -1266,6 +1287,20 @@ async function handle(act, i) {
     case 'dismiss':
       hiddenMessage=JSON.stringify([state.job?.kind,state.job?.message,state.job?.status])
       return paint()
+    case 'diagnostics':
+      reportData=await call('diagnostics')
+      return downloadReport()
+    case 'checkUpdate': return checkRelease(true)
+    case 'getUpdate': {
+      const el=$('[data-act=getUpdate]')
+      el.disabled=true
+      try {
+        const r=await call('getUpdate',{tag:releaseInfo.tag})
+        close()
+        toast(r.setup?'正在启动安装程序。':'更新包已校验。')
+      } finally {el.disabled=false}
+      return
+    }
     case 'wizard': return wizard(i||0)
     case 'finishWizard': close();return action('appearance',{welcome:false})
     case 'policyPanel': return policyPanel()

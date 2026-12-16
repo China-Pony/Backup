@@ -226,3 +226,32 @@ class GalleryTests(ReleaseFixture):
         self.assertEqual(request(url[:-1]+('1' if url[-1]=='0' else '0'))[0],403)
         self.album()
         self.assertEqual(request(url)[0],404)
+
+class ProductTests(ReleaseFixture):
+    def test_offline_diagnostics(self):
+        import json
+        self.apply()
+        data=json.dumps(self.c.api(dict(op='diagnostics')),ensure_ascii=False)
+        for private in (self.camera,'雪','simulated',self.c.connected,str(b.ROOT.parent)):
+            self.assertNotIn(private,data)
+        self.assertFalse(self.c.state['updates'])
+        with self.assertRaises(ValueError):
+            self.c.api(dict(op='appearance',language='invalid'))
+
+    def test_verified_update(self):
+        import product, io, hashlib
+        name='Backup-v90.0.0-windows-x64.zip'
+        asset=dict(name=name,state='uploaded',size=4,digest='sha256:'+hashlib.sha256(b'good').hexdigest(),
+                   browser_download_url='https://github.com/China-Pony/Backup/releases/download/v90.0.0/'+name)
+        data=dict(tag_name='v90.0.0',assets=[asset])
+        release=product.metadata(data,False)
+        for bad in (b'longer',b'evil'):
+            with patch.object(product,'request',return_value=io.BytesIO(bad)),self.assertRaises(ValueError):
+                product.download(release,self.phone.root)
+            self.assertFalse((self.phone.root/name).exists())
+        with patch.object(product,'request',return_value=io.BytesIO(b'good')):
+            self.assertEqual(product.download(release,self.phone.root).read_bytes(),b'good')
+        asset['browser_download_url']='https://example.org/wrong'
+        with self.assertRaises(ValueError):
+            product.metadata(data,False)
+        self.assertGreater(product.version('v1.10.0'),product.version('v1.9.9'))
