@@ -1,0 +1,1126 @@
+"""Local backup controller. All phone and disk work runs on one background worker."""
+from datetime import datetime
+import json
+import os
+from pathlib import Path, PureWindowsPath
+import re
+import secrets
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+
+import backup as b
+from adb_stream import Disconnected
+import destinations
+import health
+import insights
+import gallery
+import task_tools
+import maintenance
+import migration
+import versions
+import reuse
+import folder_store as files
+import platform_tools
+import timing
+
+
+RECONNECT_SECONDS = 120
+MAX_RETRIES = 3
+
+
+def phone_info():
+    # Use just the requested fields. Do not expose adb serials in browser responses.
+    cmd = ('getprop ro.product.marketname; getprop ro.product.model; '
+           'getprop ro.build.version.release; getprop ro.mi.os.version.name; '
+           'dumpsys battery; df -k /sdcard/')
+    data = b.tool(b.shell(cmd), timeout=10).decode('utf8', errors='replace').splitlines()
+    market, model, android, os_version = (data+['']*4)[:4]
+    info = dict(model=market.strip() or model.strip(), android=android.strip(), os=os_version.strip())
+    fields = dict(line.strip().split(': ',1) for line in data[4:] if ': ' in line.strip())
+    level, scale = fields.get('level',''), fields.get('scale','100')
+    if level.isdigit() and scale.isdigit() and int(scale):
+        info.update(battery=round(100*int(level)/int(scale)),
+                    charging=fields.get('status') in ('2','5'))
+    for line in data[4:]:
+        match = re.search(r'^\S+\s+(\d+)\s+\d+\s+(\d+)\s+\d+%', line)
+        if match:
+            info.update(total=int(match[1])*1024, free=int(match[2])*1024)
+    return info
+
+
+def connection_error(message):
+    raw = message.lower()
+    if 'unauthorized' in raw or 'not authorized' in raw:
+        return 'authorize', '请在手机上允许这台电脑进行 USB 调试。'
+    if 'more than one' in raw or 'multiple devices' in raw:
+        return 'multiple', '检测到多部 USB 手机，请只保留要备份的那一部。'
+    if 'no device' in raw or 'not found' in raw:
+        return 'offline', '请接入 USB 数据线，解锁手机并开启 USB 调试。'
+    return 'interrupted', '连接未就绪。请解锁手机，重新插拔数据线后再检测。'
+
+
+def describe(records):
+    return [dict(id=i, name=path.stem, date=meta.get('created', ''),
+                 count=len(meta['rows']), size=meta['bytes'], checked=meta.get('checked'),
+                 native=bool(meta.get('native')),
+                 strict=meta.get('originals_checked', False))
+            for i, (path, meta) in reversed(list(enumerate(records)))]
+
+
+def record_at(records, index):
+    b.check(type(index) is int and 0 <= index < len(records), '请刷新备份记录。')
+    return records[index]
+
+
+def volume_notice(path, anchor):
+    """Display a local inspection finding only while its volume is mounted."""
+    try:
+        if path.is_file():
+            finding = json.loads(path.read_text(encoding='utf8'))
+            if finding['volume'] and finding['volume'] == os.stat(anchor).st_dev:
+                return str(finding['message'])
+    except (OSError, ValueError, KeyError, TypeError):
+        pass
+    return ''
+
+
+def local_catalog(root):
+    """Only read manifests, including when previewing a different drive."""
+    b.check(not files.safe(migration.MARK,root).exists(),'此位置迁移未完成，请从原位置重新比较并继续。')
+    live = files.safe(files.LIVE, root)
+    recycle = files.safe(files.BIN, root)
+    journal = files.safe(files.JOURNAL, root).exists()
+    for path in (live, recycle):
+        b.check(not path.exists() or path.is_dir(), '备份目录与文件重名：' + path.name)
+    try:
+        state = files.load(root)
+        if live.exists() and not state['device'] and not journal:
+            b.check(not any(live.iterdir()), '已有「当前备份」但缺少索引，请先找回 .folder-index.json。')
+        records = b.catalog(root) + files.records(root, state)
+        number = state['seq'] + 1
+        pending = any(p.is_file() and (p.parent/'progress.json').is_file()
+                      for p in root.glob(f'.resume-*/pack-{number:06}.tar'))
+        return records, dict(packs=describe(records), resumeHint=pending,
+                             legacy=any(not m.get('native') for _, m in records),
+                             indexed=bool(state['device']), interrupted=journal)
+    except (TypeError, KeyError, IndexError, AttributeError, json.JSONDecodeError) as exc:
+        raise ValueError('无法识别此位置的备份清单，请核对目录或检查清单是否损坏。') from exc
+
+
+def recover(record, index):
+    path, meta = record
+    rows = meta['rows']
+    b.check(type(index) is int and 0 <= index < len(rows), '请重新查找文件。')
+    name, size, stamp = rows[index]
+    # Never interpret an archive path as a local destination. No extractall or overwrite.
+    leaf = name.split('/')[-1]
+    reserved = (os.path.isreserved(leaf) if hasattr(os.path, 'isreserved')
+                else PureWindowsPath(leaf).is_reserved())  # Python 3.12
+    b.check(leaf and not re.search(r'[<>:"/\\|?*\x00-\x1f]', leaf)
+            and not leaf.endswith((' ', '.')) and not reserved,
+            '文件名不能在 Windows 使用，请用归档工具另存。')
+    dest = files.safe('已恢复文件')
+    dest.mkdir(exist_ok=True)
+    b.check(shutil.disk_usage(dest).free > size + 100_000_000, '恢复空间不足。')
+    b.notify('phase', label='校验并恢复文件', size=size if meta.get('native') else meta['bytes'])
+    with tempfile.TemporaryDirectory(dir=dest, prefix='.pending-') as temp:
+        stage = Path(temp)
+        with (stage/leaf).open('xb') as out:
+            if meta.get('native'):
+                digest = files.file_hash(files.live(name), out)
+                expected = meta['hashes'][name]
+                b.notify('bytes', count=size)
+            else:
+                with path.open('rb') as src:
+                    digest = b.inspect(src, rows, legacy=meta.get('legacy', False), restore=(name, out))
+                expected = meta['sha256']
+            out.flush()
+            os.fsync(out.fileno())
+        b.check(digest == expected and (stage/leaf).stat().st_size == size,
+                '文件校验未通过，没有发布恢复文件。')
+        os.utime(stage/leaf, (time.time(), int(str(stamp).split('.')[0])))
+        folder = dest/(time.strftime('%Y%m%d-%H%M%S-') + secrets.token_hex(3))
+        b.notify('checkpoint')
+        stage.rename(folder)
+    return folder
+
+
+class Stopped(Exception):
+    pass
+
+
+class Controller:
+    def __init__(self, settings=None):
+        self.settings = settings or b.HERE/'.local'/'settings.json'
+        pref = json.loads(self.settings.read_text(encoding='utf8')) if self.settings.is_file() else {}
+        if 'destination' in pref:
+            b.ROOT = destinations.parse(pref['destination'])
+        self.volume = pref.get('destinationVolume')
+        self.auto_device = pref.get('autoDevice') if self.volume else None
+        self.auto_seen = False
+        self.next_auto = 0
+        self.activity = pref.get('activity',{})
+        self.history = task_tools.History(self.settings.with_name('tasks.json'))
+        self.power = task_tools.Countdown()
+        self.armed = False
+        self.reports = {}
+        self.last_health = 0
+        self.health_lock = threading.Lock()
+        self.reload_catalog = False
+        self.lock = threading.RLock()
+        self.busy = False
+        self.child = None
+        self.stop = threading.Event()
+        self.records = []
+        self.preview = None
+        self.profile = self.timer = None
+        self.started = None
+        self.restored = None
+        self.last_ping = self.last_detail = 0
+        self.connected = None
+        self.state = dict(**self.location_fields(), sources=b.ROOTS.split(), connection='checking',
+                          mode='mirror' if pref.get('mode') == 'mirror' else 'append',
+                          phone={}, paused=False,
+                          roots=pref.get('roots',b.ROOTS.split()), allFiles=pref.get('allFiles',False),
+                          check=pref.get('check','disk'),
+                          connectionInfo='', storage=None, packs=[], preview=None, job=None,
+                          recovered='', problem='', automatic=bool(self.auto_device),
+                          album=None,alerts=pref.get('alerts') is True,limit=pref.get('limit',0),
+                          stats=None,space=None,autoNote='',interval=pref.get('interval',0),
+                          batteryMin=pref.get('batteryMin',0),chargingOnly=pref.get('chargingOnly',False),
+                          remind=pref.get('remind',0),
+                          audit=None, omissions=None, duplicates=None, health=None, transfer=None, versions=None)
+        self.worker = None
+
+    def location_fields(self):
+        return dict(destination=str(b.ROOT), drive=b.ROOT.drive or b.ROOT.anchor,
+                    root=str(b.ROOT/files.LIVE), binPath=str(b.ROOT/files.BIN),
+                    locationId=secrets.token_hex(12))
+
+    def write_settings(self, **changes):
+        prefs = {key: self.state[key] for key in ('roots', 'allFiles', 'check', 'mode', 'destination')}
+        prefs.update(destinationVolume=self.volume, autoDevice=self.auto_device,activity=self.activity)
+        prefs.update({k:self.state[k] for k in ('interval','batteryMin','chargingOnly','remind','alerts','limit')})
+        prefs.update(changes)
+        self.settings.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.settings.with_suffix('.tmp')
+        tmp.write_text(json.dumps(prefs, ensure_ascii=False), encoding='utf8')
+        tmp.replace(self.settings)
+
+    def browse_destination(self, value):
+        root = destinations.backup_root(destinations.parse(value), files.LIVE, files.BIN)
+        identity = destinations.volume(root)
+        usage = shutil.disk_usage(root.anchor)
+        info = dict(path=str(root), parent=str(root.parent), drive=root.drive or root.anchor,
+                    exists=root.exists(), volume=identity, free=usage.free, total=usage.total,
+                    notice=volume_notice(self.settings.with_name('volume-warning.json'), root.anchor),
+                    children=destinations.children(root, {files.LIVE, files.BIN}), error='')
+        try:
+            _, fields = local_catalog(root)
+            info.update(count=sum(p['count'] for p in fields['packs']), batches=len(fields['packs']),
+                        indexed=fields['indexed'], legacy=fields['legacy'],
+                        pending=fields['resumeHint'], interrupted=fields['interrupted'])
+        except (ValueError, OSError) as exc:
+            info['error'] = str(exc)
+        return info
+
+    def switch_destination(self, data):
+        root = destinations.backup_root(destinations.parse(data.get('path')), files.LIVE, files.BIN)
+        b.check(isinstance(data.get('volume'), str), '请先检查目标磁盘。')
+        identity = destinations.check(root, data['volume'])
+        shutil.disk_usage(root.anchor)
+        records, fields = local_catalog(root)
+        if fields['interrupted']:
+            # Only a confirmed selection may recover a journal. Keep the former
+            # target and preferences if recovery or re-reading the records fails.
+            previous = b.ROOT
+            try:
+                b.ROOT = root
+                files.recover_interrupted()
+                records, fields = local_catalog(root)
+            finally:
+                b.ROOT = previous
+        destinations.check(root, identity)
+        self.write_settings(destination=str(root), destinationVolume=identity, autoDevice=None)
+        self.auto_device = None
+        self.reports.clear()
+        self.last_health = 0
+        self.update(automatic=False,autoNote='',album=None,stats=None,space=None,audit=None, omissions=None, duplicates=None, health=None,
+                    transfer=None, versions=None)
+        # No worker may own the process-wide transfer target during the switch.
+        b.ROOT, self.volume = root, identity
+        self.records = records
+        self.preview = self.profile = self.timer = self.restored = None
+        self.reload_catalog = False
+        self.update(**self.location_fields(), **fields, preview=None, job=None,
+                    recovered='', problem='', storage=None)
+
+    def activity_key(self):
+        return str(b.ROOT).casefold()+'|'+str(destinations.volume(b.ROOT))
+
+    def remember(self,key):
+        try:
+            record=self.activity.setdefault(self.activity_key(),{})
+            record[key]=int(time.time())
+            self.write_settings()
+        except (OSError,ValueError):
+            pass
+
+    def snapshot(self):
+        with self.lock:
+            self.refresh_storage()
+            try:
+                record=self.activity.get(self.activity_key(),{}) if self.state['storage'] else {}
+            except (OSError,ValueError):
+                record={}
+            self.state['activity']=dict(record)
+            last=record.get('backup',0)
+            if not last and self.records and self.state['storage']:
+                try:
+                    latest=max(meta.get('created','') for _,meta in self.records)
+                    last=int(datetime.fromisoformat(latest).timestamp())
+                    self.state['activity']['backup']=last
+                except (TypeError,ValueError,OverflowError,OSError):
+                    pass
+            days=self.state['remind']
+            self.state['due']=bool(days and self.state['storage'] and time.time()-last>=days*86400)
+            job = self.state['job']
+            if job:
+                job = dict(job)
+                if self.busy:
+                    now = time.monotonic()
+                    job['elapsed'] = int(now - self.started)
+                    if job.get('waiting'):
+                        job['waitSeconds'] = max(0, int(self.reconnect_deadline - now))
+                    if self.timer and not self.stop.is_set():
+                        job['remaining'] = self.timer.remaining(now)
+                        if job['remaining'] is None:
+                            job['speed'] = 0
+            remaining = max(0,int(self.power.deadline-time.monotonic()+.999)) if self.power.deadline else 120
+            return dict(self.state, busy=self.busy, job=job, armed=self.armed,
+                        countdown=remaining if self.power.pending else None, logError=self.history.error)
+
+    def factors(self):
+        factors = dict(self.profile.factors)
+        if self.state['limit']:
+            factors['write'] = max(factors.get('write',1), timing.BASE['write'][0]/self.state['limit'])
+        return factors
+
+    def update_estimate(self):
+        p = self.state['preview']
+        if p:
+            estimate = timing.preview(p['usbBytes'], p['usbCount'], p['packs'],
+                                      'files-'+self.effective_check(), self.factors(), p.get('partial'),
+                                      p['localWork'])
+            self.update(preview=dict(p, estimate=estimate))
+
+    def effective_check(self):
+        return 'original' if self.state['mode'] == 'mirror' else self.state['check']
+
+    def refresh_storage(self):
+        """Sample only volume metadata, including during transfers and when USB is paused."""
+        issue = ''
+        try:
+            if self.volume is not None and destinations.volume(b.ROOT) != self.volume:
+                raise ValueError('磁盘已更换，请在「保存位置」中重新核对选择。')
+            usage = shutil.disk_usage(b.ROOT.anchor)
+            disk = dict(free=usage.free, total=usage.total, exists=b.ROOT.is_dir(),
+                        current=(b.ROOT/files.LIVE).is_dir(), recycle=(b.ROOT/files.BIN).is_dir())
+        except (OSError, ValueError) as exc:
+            disk = None
+            if self.power.pending or self.armed:
+                self.power.pending=self.armed=False
+                self.history.add('power','warning','备份盘不可用，已取消关机。')
+            issue = str(exc) if isinstance(exc, ValueError) else '无法读取备份盘，请检查连接或更改保存位置。'
+            if not self.busy and not self.reload_catalog:
+                self.reload_catalog = True
+                self.records = []
+                self.preview = self.restored = None
+                self.reports.clear()
+                self.last_health = 0
+                self.update(album=None,stats=None,space=None,audit=None, omissions=None, duplicates=None, health=None, transfer=None, versions=None)
+                self.update(packs=[], resumeHint=False, legacy=False, preview=None,
+                            recovered='', locationId=secrets.token_hex(12))
+                if (self.state['job'] or {}).get('status') != 'error':
+                    self.update(job=None)
+        self.state['storage'] = disk
+        self.state['diskIssue'] = issue
+        self.state['volumeNotice'] = volume_notice(self.settings.with_name('volume-warning.json'),
+                                                   b.ROOT.anchor) if disk else ''
+        p = self.state['preview']
+        if p and p['actions'] and not self.busy:
+            credit = p['partial']['credit'] if p.get('partial') else 0
+            warning = ''
+            if not disk:
+                warning = issue
+            elif p['count'] > p['renames']:
+                warning = b.space_warning(p['size']-p['moveBytes']-credit+p['extra'],
+                                          p['count']-p['renames'], disk['free'])
+            if p['warning'] != warning:
+                self.state['preview'] = dict(p, warning=warning)
+
+    def update(self, **fields):
+        with self.lock:
+            self.state.update(fields)
+
+    def alert(self, text):
+        if not self.state['alerts']:
+            return
+        def send():
+            try:
+                task_tools.notify(text)
+            except (OSError, subprocess.SubprocessError):
+                with self.lock:
+                    self.history.add('alert','error','Windows 通知发送失败。')
+        threading.Thread(target=send,daemon=True).start()
+
+    def progress(self, event, **d):
+        if event=='incoming':
+            if self.state['limit']:
+                now=time.monotonic()
+                self.next_chunk=max(now-.05,self.next_chunk)+d['size']/(self.state['limit']*1e6)
+                delay=self.next_chunk-now
+                if delay>=.02 and self.stop.wait(delay):
+                    raise Stopped()
+            return
+        with self.lock:
+            job = self.state['job']
+            if event == 'photos':
+                job.update(size=d['total'],done=d['count'])
+                return
+            if event == 'child':
+                self.child = d['process']
+            if event == 'saved':
+                job['saved'] = d['count']
+                return
+            if self.stop.is_set():
+                raise Stopped()
+            if event == 'plan' and job['kind'] in ('backup','auto'):
+                self.timer = timing.BackupTimer(d['batches'], d['mode'], self.factors(),
+                                                d['resume_bytes'], d['ready'],d.get('local_work',()))
+                job.update(index=1, count=len(self.timer.batches), saved=d['resume_bytes'], waiting=False)
+            elif event == 'phase':
+                self.start_time = time.monotonic()
+                if d.get('stage') in ('write','copy','rename') and self.timer:
+                    job.update(index=d.get('index',1),count=len(self.timer.batches))
+                elif job['kind'] not in ('backup','auto'):
+                    job.update(index=d.get('index', 1), count=d.get('count', 1))
+                offset = d.get('offset', 0)
+                job.update(label=d['label'], size=d.get('size', 0), done=offset, offset=offset, speed=0)
+                if d.get('stage') == 'write':
+                    job['saved'] = offset
+                if self.timer and 'stage' in d:
+                    self.timer.begin(d['stage'], job['index'], max(0, job['size']-offset), self.start_time)
+            elif event == 'bytes':
+                now = time.monotonic()
+                job['done'] = d['count']
+                received = max(0, d['count']-job.get('offset', 0))
+                job['speed'] = int(received/max(.01, now-self.start_time))
+                if self.timer:
+                    self.timer.advance(received, now)
+            elif event == 'rate' and job['kind'] == 'test':
+                job['rates'] = {**job['rates'], job['label']: int(d['speed'])}
+                if 'sample' in d:
+                    self.test_sample = d['sample']
+
+    def refresh_catalog(self):
+        try:
+            destinations.check(b.ROOT, self.volume)
+            files.recover_interrupted()
+            records, fields = local_catalog(b.ROOT)
+            with self.lock:
+                self.records = records
+                self.reload_catalog = False
+                self.update(**fields, problem='')
+        except Exception as exc:
+            with self.lock:
+                self.records = []
+                self.update(packs=[], resumeHint=False, legacy=False, problem=str(exc))
+            raise
+
+    def phone(self, required=True):
+        self.last_ping = time.monotonic()
+        if self.state['paused']:
+            b.check(not required, '已暂停连接，请先在手机管理页恢复。')
+            return
+        if not b.adb_path():
+            if self.connected:
+                self.invalidate_insights()
+                self.connected=None
+            self.update(connection='missing', phone={}, connectionInfo='请先准备 Google 平台工具。')
+            b.check(not required, '还没有找到 ADB，请先查看连接指南。')
+            return
+        try:
+            device = b.connect()
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            state, tip = connection_error(str(exc))
+            if self.connected:
+                self.invalidate_insights()
+                self.connected=None
+            self.update(connection=state, phone={}, connectionInfo=tip)
+            if required:
+                raise ValueError(tip) from exc
+            return
+        if device != self.connected:
+            self.invalidate_insights()
+        if device != self.connected or not self.state['phone'] or time.monotonic()-self.last_detail > 45:
+            self.last_detail = time.monotonic()
+            try:
+                info = phone_info()
+            except (OSError, ValueError, subprocess.SubprocessError):
+                info = {}
+            self.update(phone=info)
+        self.connected = device
+        self.update(connection='online', connectionInfo='')
+        return device
+
+    def ping(self, force=False):
+        if not self.busy and self.reload_catalog:
+            self.refresh_storage()
+            if self.state['storage']:
+                self.reload_catalog = False
+                try:
+                    self.refresh_catalog()
+                except (OSError, ValueError):
+                    pass  # refresh_catalog already exposes the problem to the UI
+        if not self.busy and (force or time.monotonic()-self.last_ping > 5):
+            if force:
+                self.last_detail = 0
+            self.phone(required=False)
+            if self.state['connection'] == 'offline':
+                self.auto_seen = False
+            if self.state['connection']=='online' and self.auto_device and not self.power.pending:
+                self.trigger_auto()
+            if self.preview and (self.state['connection'] != 'online' or self.preview[0] != self.connected):
+                self.preview = None
+                self.update(preview=None)
+
+    def trigger_auto(self):
+        interval=self.state['interval']
+        if self.auto_device!=self.connected:
+            self.auto_seen=False
+            self.update(autoNote='当前手机与绑定设备不同，自动备份已暂停。')
+            return
+        if self.auto_seen and (not interval or time.monotonic()<self.next_auto):
+            return
+        if self.preview or self.state['mode']!='append':
+            self.update(autoNote='当前有待确认预览或处于镜像模式，暂不自动执行。')
+            return
+        phone=self.state['phone']
+        if self.state['chargingOnly'] and not phone.get('charging'):
+            self.update(autoNote='等待手机充电。')
+            return
+        if self.state['batteryMin'] and phone.get('battery',-1)<self.state['batteryMin']:
+            self.update(autoNote='等待手机电量达到设定值。')
+            return
+        self.auto_seen=True
+        self.next_auto=time.monotonic()+interval*3600
+        self.update(autoNote='')
+        self.start(dict(kind='auto'))
+
+    def start(self, params):
+        kind = params.get('kind')
+        b.check(kind in ('refresh','scan','backup','verify','restore','test','install',
+                         'audit','repair','omissions','duplicates','auto','compare','migrate',
+                         'versions','recoverVersions','purge','stats','space','album'), '无效任务。')
+        with self.lock:
+            b.check(not self.busy, '请等待当前任务结束。')
+            self.check_location(params)
+            b.check(not self.power.pending,'请先取消关机倒计时。')
+            if kind=='migrate':
+                plan=self.reports.get('transfer')
+                b.check(plan and plan['id']==params.get('report') and not plan['warning'],'请重新比较目标位置。')
+            if kind in ('purge','recoverVersions'):
+                versions.selection(self.reports.get('versions'),params)
+            if kind in ('backup','auto','repair','purge','compare','migrate'):
+                if kind!='purge':
+                    self.reports.pop('versions',None)
+                    self.update(versions=None)
+                if kind!='migrate':
+                    self.reports.pop('transfer',None)
+                    self.update(transfer=None)
+            if kind == 'install':
+                b.check(params.get('acceptTerms') is True and not b.adb_path(),
+                        '请先阅读并同意 Android SDK 许可条款，或使用已有 ADB。')
+            if kind == 'backup':
+                self.refresh_storage()
+                p = self.state['preview']
+                if p and p['warning']:
+                    raise ValueError(p['warning'])
+                b.check(self.preview and p and p['id'] == params.get('preview')
+                        and p['actions'] and not p['warning'] and p['mode'] == self.state['mode'],
+                        '请先重新扫描，确认待备份清单。')
+                if p['confirm']:
+                    b.check(params.get('confirm') == p['id'], '请核对镜像移除明细并确认。')
+            if kind == 'repair':
+                report = self.reports.get('audit')
+                b.check(report and report['id'] == params.get('report'), '请重新检查当前备份。')
+            if kind in ('scan','refresh','test','repair','auto','migrate'):
+                self.preview = None
+                self.update(preview=None)
+            if kind in ('backup','auto','purge','repair','migrate','scan','refresh','space','stats'):
+                self.invalidate_insights()
+            if kind in ('backup','auto','repair','migrate','refresh','album'):
+                self.reports.pop('album',None)
+                self.update(album=None)
+            self.armed=kind=='backup' and params.get('shutdown') is True
+            self.next_chunk=0
+            self.busy = True
+            self.started = time.monotonic()
+            self.timer = self.test_sample = None
+            self.stop.clear()
+            self.update(job=dict(kind=kind, status='running', label='正在准备', size=0, done=0,
+                                 index=1, count=1, speed=0, rates={}, message=''))
+            self.worker = threading.Thread(target=self.work, args=(kind, params), daemon=False)
+            self.worker.start()
+
+    def cancel(self):
+        with self.lock:
+            if self.busy:
+                self.armed=False
+                self.stop.set()
+                if self.child is not None and self.child.poll() is None:
+                    self.child.kill()
+                self.state['job'].update(label='正在暂停，请稍候' if self.state['job']['kind'] == 'backup'
+                                         else '正在停止，请稍候', stopping=True, speed=0)
+
+    def work(self, kind, params):
+        status, message = 'success', ''
+        old = b.notify
+        try:
+            b.notify = self.progress
+            message = self.execute(kind, params)
+            if self.timer:
+                with self.lock:
+                    self.timer.finish_phase(time.monotonic())
+                samples=dict(self.timer.samples)
+                if self.state['limit']:
+                    samples.pop('write',None)
+                self.profile.learn(samples)
+            elif self.test_sample:
+                size, files, elapsed = self.test_sample
+                self.profile.learn({'write': (timing.cost('write', size, files), elapsed)})
+        except Exception as exc:
+            self.last_ping = 0
+            if isinstance(exc, Stopped) or (self.stop.is_set() and isinstance(exc, Disconnected)):
+                status = 'stopped'
+                message = ('备份已暂停。重新扫描可继续，已完成的包会跳过。'
+                           if kind == 'backup' else '已停止。')
+            else:
+                status, message = 'error', str(exc)[:800] or '任务未完成，请检查连接和磁盘。'
+        finally:
+            b.notify = old
+            if kind in ('backup', 'restore', 'repair', 'auto'):
+                try:
+                    self.refresh_catalog()
+                except Exception as exc:
+                    status, message = 'error', str(exc)
+            with self.lock:
+                if status=='success' and kind in ('backup','auto'):
+                    self.remember('backup')
+                if status=='success' and kind in ('audit','repair') and not self.reports['audit']['quick']:
+                    self.remember('audit')
+                if kind=='auto':
+                    self.next_auto=time.monotonic()+self.state['interval']*3600
+                    self.update(autoNote=message)
+                if kind=='migrate':
+                    self.reports.pop('transfer',None)
+                    self.update(transfer=None)
+                if kind=='purge':
+                    self.reports.pop('versions',None)
+                    self.update(versions=None)
+                if kind in ('backup','auto'):
+                    self.reports.pop('audit',None)
+                    self.update(audit=None)
+                    self.preview = None
+                    self.update(preview=None)
+                if self.armed and status=='success' and not self.stop.is_set():
+                    self.power.begin()
+                    self.history.add('power','info','本次手动备份成功，等待页面确认关机倒计时。')
+                self.armed=False
+                if kind!='refresh' or status=='error':
+                    self.history.add(kind,status,message,time.monotonic()-self.started)
+                if status=='error':
+                    self.alert('任务失败，请打开助手查看原因。')
+                elif kind in ('backup','auto') and status=='success':
+                    self.alert('备份完成。'+('两分钟后将关机，请保存工作。' if self.power.pending else ''))
+                self.child = None
+                self.busy = False
+                self.state['job'].update(status=status, message=message, speed=0,
+                                         elapsed=int(time.monotonic()-self.started))
+
+    def measure_health(self, fresh=False):
+        with self.health_lock:
+            with self.lock:
+                if not fresh and self.state['health'] and time.monotonic()-self.last_health < 300:
+                    return self.state['health']
+                root, location = b.ROOT, self.state['locationId']
+                volume = self.volume or destinations.volume(root)
+            notice = volume_notice(self.settings.with_name('volume-warning.json'),root.anchor)
+            result = health.measure(root, volume, notice)
+            with self.lock:
+                b.check(location == self.state['locationId'], '位置已变化，请重新检查。')
+                self.last_health = time.monotonic()
+                if result['risk'] and self.state['space'] and not self.reports['space']['warnings']:
+                    self.reports.pop('space',None)
+                    self.update(space=None)
+                if result['risk'] and not (self.state['health'] or {}).get('risk'):
+                    self.alert('备份盘存在风险，请检查硬盘健康。')
+                    self.history.add('health','warning','备份盘存在风险，请检查硬盘健康。')
+                self.update(health=result)
+            return result
+
+    def save_report(self, kind, report):
+        with self.lock:
+            self.reports[kind] = report
+            self.update(**{kind:report['id']})
+
+    def invalidate_insights(self):
+        self.reports.pop('space',None)
+        self.reports.pop('stats',None)
+        self.update(space=None,stats=None)
+
+    def disk_warning(self,root,volume):
+        notice=volume_notice(self.settings.with_name('volume-warning.json'),root.anchor)
+        try:
+            check=health.measure(root,volume,notice)
+        except (ValueError,OSError,subprocess.SubprocessError):
+            return f'{root.drive} 无法确认硬盘健康。'
+        if notice:
+            return f'{root.drive} {notice}'
+        if check.get('hot'):
+            return f"{root.drive} 温度 {check['temperature']} °C，达到助手的 55 °C 提醒值，暂不计入候选。"
+        if check['risk']:
+            return f'{root.drive} 硬盘健康检查发现风险，请查看硬盘健康报告。'
+        if check.get('smart') is not True:
+            return f'{root.drive} 无法确认 SMART 状态。'
+        return ''
+
+    def insights_job(self,kind,params):
+        root=b.ROOT
+        volume=destinations.check(root,self.volume)
+        device=self.phone(required=kind=='space')
+        rows=None
+        if device:
+            self.progress('phase',label='读取所选手机目录')
+            rows=b.inventory(self.state['roots'],self.state['allFiles'])
+            insights.inspect_root(root,device)
+        if kind=='space':
+            self.progress('phase',label='核对备份盘身份和健康状态')
+            locations=[(root,volume,self.disk_warning(root,volume))]
+            if params.get('path'):
+                other=migration.root_for(params)
+                b.check(migration.same_disk(root,other) is False,'请选择另一块可识别的物理硬盘。')
+                locations.append((other,params['volume'],self.disk_warning(other,params['volume'])))
+            result=insights.space(rows,device,locations,params.get('days',365))
+            b.check(b.connect()==device and rows==b.inventory(self.state['roots'],self.state['allFiles']),
+                    '手机或文件清单已变化，请重新检查。')
+        self.progress('phase',label='统计备份与回收区占用')
+        report=insights.stats(rows)
+        destinations.check(root,volume)
+        if kind=='space':
+            self.save_report('space',result)
+        self.save_report('stats',report)
+        return '只读检查完成，手机原件未改动。' if kind=='space' else '统计已更新。'
+
+    def execute(self, kind, params):
+        if kind=='album':
+            volume=destinations.check(b.ROOT,self.volume)
+            report=gallery.scan(self.settings.with_name('photo-dates.json'),params.get('dates') is True)
+            destinations.check(b.ROOT,volume)
+            self.save_report('album',report)
+            return f"相册已更新，共 {len(report['items'])} 张照片。"
+        if kind in ('stats','space'):
+            return self.insights_job(kind,params)
+        if kind in ('compare','migrate','versions','recoverVersions','purge'):
+            destinations.check(b.ROOT,self.volume)
+            b.check(not files.safe(migration.MARK).exists(),'请先完成该目录的迁移。')
+            if kind=='compare':
+                plan=migration.compare(params)
+                plan['notice']=volume_notice(self.settings.with_name('volume-warning.json'),
+                                             Path(plan['path']).anchor)
+                self.save_report('transfer',plan)
+                return '比较完成，请核对目标位置和差异。'
+            if kind=='migrate':
+                plan=self.reports['transfer']
+                migration.execute(plan)
+                if params.get('switch') is True:
+                    with self.lock:
+                        job=self.state['job']
+                        self.switch_destination(plan)
+                        self.update(job=job)
+                    return '迁移校验完成，已切换到新位置。原位置完整保留。'
+                return '复制和校验完成。源位置保持不变。'
+            if kind=='versions':
+                self.progress('phase',label='读取历史版本和回收区')
+                self.save_report(kind,versions.snapshot())
+                return '历史版本和回收区已更新。'
+            folder=versions.apply(self.reports['versions'],params)
+            if folder:
+                self.restored=folder
+                self.update(recovered=str(folder))
+                return f'已另存 {len(params["ids"])} 个版本到 {folder}。'
+            return f'已清理 {len(params["ids"])} 个选中的回收区文件。'
+        if kind == 'duplicates':
+            device = self.phone()
+            self.progress('phase',label='扫描所选手机目录')
+            rows = b.inventory(self.state['roots'],self.state['allFiles'])
+            report = reuse.duplicates(rows)
+            b.check(b.connect()==device, '手机已更换，请重新检查。')
+            b.check(rows==b.inventory(self.state['roots'],self.state['allFiles']),
+                    '检查时手机文件发生变化，请重新检查。')
+            report['date'] = time.strftime('%Y-%m-%d %H:%M:%S')
+            self.save_report(kind,report)
+            return f"检查完成，发现 {len(report['groups'])} 组相同内容。"
+        if kind == 'auto':
+            b.check(self.auto_device and self.state['mode']=='append', '自动备份未开启。')
+            self.progress('phase', label='自动备份前检查目标磁盘')
+            status = self.measure_health(True)
+            b.check(not status['risk'], '磁盘有风险提示，已跳过自动备份。请查看硬盘健康。')
+            self.execute('scan', {})
+            device, _, volume, plan = self.preview
+            b.check(device == self.auto_device, '手机已更换，跳过自动备份。')
+            if not plan.actions:
+                return '自动扫描完成，没有新增或修改。'
+            self.backup_with_reconnect(plan, volume)
+            return '自动增量备份完成。'
+        if kind in ('audit','repair','omissions'):
+            destinations.check(b.ROOT, self.volume)
+            if kind == 'omissions':
+                self.phone()
+                report = maintenance.omissions(self.state['roots'], self.state['allFiles'])
+                self.save_report(kind, report)
+                return f"发现 {len(report['folders'])} 个未选媒体目录。"
+            fixed = 0
+            if kind == 'repair':
+                fixed = maintenance.repair(self.reports['audit'], self.phone())
+            report = maintenance.audit(kind == 'audit' and params.get('quick') is True)
+            report['repairable'] = None
+            if report['issues'] and self.state['connection']=='online':
+                try:
+                    rows, _ = maintenance.sources(report, self.phone())
+                    report['repairable'] = [r[0] for r in rows]
+                except (OSError, ValueError, subprocess.SubprocessError):
+                    pass  # Keep the local report if phone attribution fails.
+            self.save_report('audit', report)
+            return (f'已修复 {fixed} 个文件并完成复查。' if kind=='repair' else '') + f"检查完成，有 {len(report['issues'])} 项异常。"
+        if kind == 'install':
+            platform_tools.install()
+            self.phone(required=False)
+            return 'ADB 已准备好。请连接手机并在手机上允许 USB 调试。'
+        if kind in ('scan','refresh'):
+            self.progress('phase', label='读取备份记录')
+            self.refresh_catalog()
+        else:
+            destinations.check(b.ROOT, self.volume)
+        if kind in ('scan','refresh','backup','test'):
+            self.progress('phase', label='检查 USB 连接')
+            device = self.phone(required=kind != 'refresh')
+        if kind == 'refresh':
+            return ''
+        if kind in ('scan', 'test', 'backup'):
+            self.profile = timing.Profile(self.settings.with_name('timing.json'), device, b.ROOT.anchor)
+        if kind in ('scan','test'):
+            roots = self.state['roots']
+            self.progress('phase', label='正在扫描手机目录')
+            rows = b.inventory(roots, self.state['allFiles'])
+            if kind == 'test':
+                b.probe(rows)
+                return '样本测速完成。缓存会影响重复测试，以下为本次测量结果。'
+            b.check(all(m.get('device',device) == device for _,m in self.records),
+                    '手机与已有备份不匹配，请换回原手机。')
+            fresh = params.get('fresh') is True
+            self.progress('phase', label='比较手机和电脑目录')
+            plan = files.Plan(rows, device, roots, self.state['allFiles'], self.state['mode'], fresh)
+            delta, new = plan.delta, plan.new
+            summary = []
+            for root in roots:
+                group = [r for r in delta if r[0].startswith(root + '/')]
+                summary.append(dict(root=root, count=len(group), size=b.total(group),
+                                    absent=sum(n.startswith(root + '/') for n in plan.recycled),
+                                    usb=b.total(r for r in plan.usb if r[0].startswith(root + '/')),
+                                    seen=root in plan.dirs))
+            try:
+                volume = os.stat(b.ROOT.anchor).st_dev
+            except OSError:
+                volume = None
+            with self.lock:
+                self.preview = (device, rows, volume, plan)
+                self.update(preview=dict(id=secrets.token_hex(12), count=len(delta), size=b.total(delta),
+                                         usbBytes=b.total(plan.usb), usbCount=len(plan.usb),
+                                         copies=len(plan.copies), renames=len(plan.renames),
+                                         moveBytes=b.total(plan.rename_rows),localWork=plan.local_work,
+                                         new=new, changed=len(delta)-new, skipped=len(rows)-len(delta),
+                                         roots=roots, summary=summary, warning='', packs=len(plan.batches),
+                                         mode=plan.mode, actions=plan.actions, absent=len(plan.absent),
+                                         remove=len(plan.recycled) if plan.mode == 'mirror' else 0,
+                                         missing=len(plan.missing), prune=len(plan.prune), create=len(plan.new_dirs),
+                                         confirm=bool(plan.remove or plan.prune or plan.renames), extra=plan.extra,
+                                         partial=b.partial_info(plan.point), fresh=fresh))
+                self.update_estimate()
+            return ''
+        if kind == 'backup':
+            saved_device, rows, volume, plan = self.preview
+            b.check(device == saved_device, '连接的手机已改变，请重新扫描。')
+            self.backup_with_reconnect(plan, volume)
+            return ('镜像已更新。移除的文件和同名旧版本可在回收区查找。' if plan.mode=='mirror'
+                    else '备份完成。手机已删除的文件仍保留在当前备份中。')
+        self.progress('phase', label='检查备份清单')
+        records = b.catalog() + files.records()
+        index = params.get('pack')
+        if kind == 'verify':
+            targets = records if index is None else [record_at(records, index)]
+            b.check(targets, '没有可校验的备份。')
+            for pos, record in enumerate(targets, 1):
+                if record[1].get('native'):
+                    files.verify(record[1], pos, len(targets))
+                else:
+                    b.verify([record])
+            return f'已校验 {len(targets)} 个备份批次，SHA-256 均匹配。'
+        record = record_at(records, index)
+        b.check(record[1]['sha256'] == params.get('hash'), '备份已变化，请重新查找。')
+        self.restored = recover(record, params.get('file'))
+        self.update(recovered=str(self.restored))
+        return f'文件已恢复到 {self.restored}，原有文件未被覆盖。'
+
+    def backup_with_reconnect(self, plan, volume):
+        rows, device = plan.rows, plan.device
+        approved = (plan.absent, plan.missing, plan.prune, plan.renames)
+        for attempt in range(MAX_RETRIES + 1):
+            self.progress('phase', label='检查空间与备份清单')
+            b.check(os.stat(b.ROOT.anchor).st_dev == volume, '目标磁盘已改变，请重新扫描。')
+            try:
+                files.run(plan, self.effective_check())
+                return
+            except Disconnected as exc:
+                if attempt == MAX_RETRIES:
+                    raise ValueError('USB 多次断开。请检查连接后重新扫描续传。') from exc
+                with self.lock:
+                    self.timer = None
+                    self.reconnect_deadline = time.monotonic() + RECONNECT_SECONDS
+                    self.state['job'].update(waiting=True, retries=attempt+1, speed=0, size=0,
+                                             label='USB 已断开，等待原手机重新连接')
+                    self.history.add(self.state['job']['kind'],'warning','USB 已断开，等待重新连接。')
+                    self.alert('USB 已断开，请重新连接原手机。')
+                    self.update(connection='interrupted', phone={})
+                self.wait_for_phone(plan)
+                plan = files.Plan(rows, device, plan.roots, plan.all_files, plan.mode, checked=plan.checked)
+                if plan.mode == 'mirror':
+                    b.check((plan.absent, plan.missing, plan.prune, plan.renames) == approved,
+                            '镜像清单已变化，请重新扫描确认。')
+
+    def wait_for_phone(self, plan):
+        while time.monotonic() < self.reconnect_deadline:
+            if self.stop.wait(3):
+                raise Stopped()
+            found = self.phone(required=False)
+            if not found:
+                continue
+            b.check(found == plan.device, '连接了另一部手机，已停止续传。请接回原手机后重新扫描。')
+            try:
+                self.progress('phase', label='已重连，核对手机清单')
+                scan = b.inventory(plan.roots, plan.all_files)
+            except Disconnected:
+                continue
+            if plan.mode == 'mirror':
+                b.check(scan == plan.rows and files.directories(scan) == plan.dirs,
+                        '断线期间手机目录或文件发生变化，请重新扫描确认镜像。')
+            current = {r[0]: r for r in scan}
+            b.check(all(current.get(r[0]) == r for r in plan.rows),
+                    '断线期间手机文件发生变化，已停止。请重新扫描后确认清单。')
+            return
+        raise ValueError('等待手机重连超时。请重连原手机后扫描续传。')
+
+    def search(self, params):
+        q = str(params.get('q', '')).strip().casefold()
+        b.check(0 < len(q) <= 256, '请输入 1 到 256 个字符。')
+        offset = params.get('offset', 0)
+        b.check(type(offset) is int and offset >= 0, '无效页码。')
+        with self.lock:
+            records = self.records
+        hits, total = [], 0
+        for i in reversed(range(len(records))):
+            path, meta = records[i]
+            for j, (name, size, _) in enumerate(meta['rows']):
+                if q in name.casefold():
+                    if offset <= total < offset+25:
+                        hits.append(dict(pack=i, file=j, hash=meta['sha256'], name=name,
+                                         archive=path.stem, size=size, date=meta.get('created', '')))
+                    total += 1
+        return dict(total=total, hits=hits)
+
+    def check_location(self, data):
+        b.check(data.get('locationId', self.state['locationId']) == self.state['locationId'],
+                '保存位置已变化，请刷新页面并重新确认。')
+
+    def api(self, data):
+        op = data.get('op')
+        if op in ('tasks','preferences','cancelPower','photo'):
+            with self.lock:
+                self.check_location(data)
+                if op=='tasks':
+                    return dict(rows=self.history.rows[::-1])
+                if op=='cancelPower':
+                    self.armed=self.power.pending=False
+                    self.history.add('power','stopped','已取消自动关机。')
+                    return self.snapshot()
+                b.check(not self.busy,'请等待当前任务完成。')
+                if op=='preferences':
+                    limit=data.get('limit')
+                    b.check(type(limit)==int and limit in (0,5,10,20,40,80),'无效的限速。')
+                    settings=dict(limit=limit,alerts=data.get('alerts') is True)
+                    self.write_settings(**settings)
+                    self.update(**settings)
+                    self.update_estimate()
+                    if settings['alerts']:
+                        self.alert('Windows 通知已开启。')
+                    return self.snapshot()
+                report=self.reports.get('album')
+                index=data.get('index')
+                b.check(report and data.get('id')==report['id'] and type(index)==int and
+                        0<=index<len(report['entries']),'照片列表已更新，请重新加载。')
+                destinations.check(b.ROOT,self.volume)
+                entry=report['entries'][index]
+                # Resolve against the selected root before releasing the controller lock.
+                path=gallery.photo_path(entry)
+            return gallery.render(path,data.get('large') is True)
+        if op=='picture':
+            with self.lock:
+                self.check_location(data)
+                destinations.check(b.ROOT,self.volume)
+                rows=versions.selection(self.reports.get('versions'),data)
+                b.check(len(rows)==1,'请选择一张图片。')
+                return versions.picture(rows[0])
+        if op == 'health':
+            return self.measure_health(data.get('fresh') is True)
+        if op == 'automatic':
+            with self.lock:
+                self.check_location(data)
+                b.check(not self.busy, '请先等待任务结束。')
+                device, volume = None, self.volume
+                if data.get('enabled') is True:
+                    b.check(self.state['mode']=='append', '自动备份仅支持只增不删。')
+                    device = self.phone()
+                    b.check(self.auto_device in (None,device),'请先关闭原手机的自动备份，再绑定新手机。')
+                    volume = destinations.check(b.ROOT, self.volume)
+                    b.check(files.load()['device'] in (None,device), '当前备份属于其他手机。')
+                options={}
+                for key,allowed in [('interval',(0,1,6,12,24)),('batteryMin',(0,20,40,60,80)),('remind',(0,7,14,30))]:
+                    value=data.get(key,self.state[key])
+                    b.check(type(value)==int and value in allowed,'无效的自动备份设置。')
+                    options[key]=value
+                options['chargingOnly']=data.get('chargingOnly',self.state['chargingOnly']) is True
+                self.write_settings(autoDevice=device,destinationVolume=volume,**options)
+                self.auto_device, self.volume, self.auto_seen = device, volume, True
+                self.next_auto=time.monotonic()+options['interval']*3600
+                self.update(automatic=bool(device),autoNote='',**options)
+                return self.snapshot()
+        if op in ('report','details'):
+            with self.lock:
+                self.check_location(data)
+                if op == 'details':
+                    b.check(self.preview and self.state['preview']['id']==data.get('preview')
+                            and not self.busy, '预览已过期。')
+                    return dict(items=maintenance.changes(self.preview[3]))
+                report = self.reports.get(data.get('kind'))
+                b.check(report and report['id']==data.get('id'), '请重新检查。')
+                if data['kind']=='album':
+                    return {k:v for k,v in report.items() if k!='entries'}
+                if data['kind']=='transfer':
+                    return dict(report,items=[r[:3] for r in report['items']])
+                return report
+        if op in ('drives', 'directory', 'destination'):
+            with self.lock:
+                b.check(not self.busy, '任务进行中，请在任务结束后更改保存位置。')
+                self.check_location(data)
+                if op == 'drives':
+                    return dict(drives=destinations.drives())
+                if op == 'directory':
+                    return self.browse_destination(data.get('path'))
+                b.check(not self.power.pending,'请先取消关机倒计时。')
+                self.switch_destination(data)
+                return self.snapshot()
+        elif op in ('ping', 'pause', 'resume'):
+            with self.lock:
+                if op == 'pause':
+                    b.check(not self.busy, '请先停止当前任务。')
+                    self.connected = self.preview = b.SERIAL = None
+                    self.invalidate_insights()
+                    self.update(paused=True, connection='paused', phone={}, preview=None,
+                                connectionInfo='本助手已停止检测。系统 USB 授权不受影响。')
+                else:
+                    if op == 'resume':
+                        b.check(not self.busy, '请先等待任务结束。')
+                        self.update(paused=False)
+                    if self.power.pending:
+                        self.refresh_storage()
+                        result=self.power.tick(time.monotonic())
+                        if result:
+                            self.history.add('power','info',result)
+                            if self.state['job']:
+                                self.state['job']['message']=result
+                    else:
+                        self.ping(force=op=='resume')
+        elif op == 'folders':
+            with self.lock:
+                b.check(not self.busy, '任务进行中，请稍后浏览。')
+                self.phone()
+                return dict(folders=b.folders(data.get('parent','')))
+        elif op == 'save':
+            with self.lock:
+                b.check(not self.busy, '请在当前任务结束后设置。')
+                mode = data.get('check')
+                b.check(mode in ('fast', 'disk', 'original'), '未知校验设置。')
+                policy = data.get('mode', self.state['mode'])
+                b.check(policy in ('append', 'mirror'), '未知备份模式。')
+                prefs = dict(roots=b.normalize_roots(data.get('roots')),
+                             allFiles=data.get('allFiles') is True, check=mode, mode=policy)
+                self.check_location(data)
+                keep_auto = (prefs['roots']==b.normalize_roots(self.state['roots']) and
+                             prefs['allFiles']==self.state['allFiles'] and policy=='append')
+                self.write_settings(**prefs, autoDevice=self.auto_device if keep_auto else None)
+                if not keep_auto:
+                    self.auto_device = None
+                    self.reports.pop('omissions',None)
+                    self.reports.pop('duplicates',None)
+                    self.invalidate_insights()
+                    self.update(automatic=False,autoNote='',omissions=None,duplicates=None)
+                if (b.normalize_roots(self.state['roots']) != prefs['roots']
+                        or self.state['allFiles'] != prefs['allFiles'] or policy != self.state['mode']):
+                    self.preview = None
+                    self.update(preview=None)
+                self.update(**prefs)
+                self.update_estimate()
+        elif op == 'start':
+            b.check(data.get('kind')!='auto','自动备份只能由已授权的计划触发。')
+            self.start(data)
+        elif op == 'stop':
+            self.cancel()
+        elif op == 'find':
+            with self.lock:
+                self.check_location(data)
+                return self.search(data)
+        elif op == 'changes':
+            with self.lock:
+                p = self.state['preview']
+                b.check(p and p['id'] == data.get('preview') and self.preview and not self.busy,
+                        '预览已失效，请重新扫描。')
+                plan = self.preview[3]
+                return dict(files=plan.recycled, missing=plan.missing, folders=plan.prune,
+                            renames=[[src,dst] for dst,src in plan.renames.items()])
+        elif op == 'open':
+            with self.lock:
+                self.check_location(data)
+                target = data.get('target')
+                if target != 'program':
+                    destinations.check(b.ROOT, self.volume)
+                path = {'backup': b.ROOT, 'current': b.ROOT/files.LIVE, 'bin': b.ROOT/files.BIN,
+                        'program': b.HERE, 'restored': self.restored}.get(target)
+                b.check(path and path.is_dir(), '目录还不存在，首次备份时会自动创建。')
+                os.startfile(str(path))
+        else:
+            b.check(op == 'state', '不支持的请求。')
+        return self.snapshot()

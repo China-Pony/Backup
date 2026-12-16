@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>相册备份 · 小米 14 Pro</title>
+    <link rel="icon" href="/logo.svg" />
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <a class="skip" href="#page">跳到页面内容</a>
+    <aside>
+      <div class="brand"><img src="/logo.svg" width="38" height="38" alt="" />相册备份</div>
+      <button id="menu" aria-controls="navigation" aria-expanded="false"><i data-icon="menu"></i>菜单</button>
+      <nav aria-label="主导航" id="navigation">
+        <span>设备与备份</span>
+        <button data-nav="home"><i data-icon="home"></i>备份概览</button>
+        <button data-nav="phone"><i data-icon="phone"></i>手机管理</button>
+        <span>本地资料库</span>
+        <button data-nav="gallery"><i data-icon="photo"></i>照片浏览</button>
+        <button data-nav="stats"><i data-icon="chart"></i>统计中心</button>
+        <button data-nav="history"><i data-icon="archive"></i>备份记录</button>
+        <button data-nav="search"><i data-icon="search"></i>查找与恢复</button>
+        <span>管理</span>
+        <button data-nav="tools"><i data-icon="tool"></i>备份工具</button>
+      </nav>
+      <div class="bottom">
+        <section id="disk"></section>
+        <button class="help" data-act="guide"><i data-icon="help"></i>使用帮助</button>
+      </div>
+    </aside>
+    <main>
+      <header>
+        <div><h1>备份概览</h1><p id="intro"></p></div>
+        <div class="actions top">
+          <button id="status" data-act="guide">检测中</button>
+          <button
+            class="circle"
+            data-act="refresh"
+            title="刷新设备和备份记录"
+            aria-label="刷新设备和备份记录"
+          >
+            <i data-icon="refresh"></i>
+          </button>
+        </div>
+      </header>
+      <div id="power"></div>
+      <div id="notice" aria-live="polite"></div>
+      <section id="activity" aria-live="polite"></section>
+      <div id="page" tabindex="-1"></div>
+    </main>
+    <dialog aria-labelledby="dialog-title"><div id="dialogBody"></div></dialog>
+    <div id="toast" role="status" hidden></div>
+    <noscript>请启用 JavaScript 以使用备份界面。</noscript>
+  </body>
+</html>

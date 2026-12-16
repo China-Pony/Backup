@@ -1,0 +1,147 @@
+"""Private, loopback-only browser interface. Run with Python 3.13 on Windows."""
+import json
+import os
+from pathlib import Path
+import re
+import secrets
+import sys
+import time
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+from desktop import Controller
+import backup
+
+HERE = Path(__file__).resolve().parent
+ASSETS = {'/': ('index.html','text/html'), '/app.js': ('app.js','text/javascript'),
+          '/style.css': ('style.css','text/css'), '/media.svg': ('media.svg','image/svg+xml'),
+          '/logo.svg': ('logo.svg','image/svg+xml')}
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, *args):
+        pass
+
+    def send_bytes(self, code, data, mime='application/json'):
+        self.send_response(code)
+        self.send_header('Content-Type', mime+'; charset=utf-8')
+        self.send_header('Content-Length', str(len(data)))
+        self.send_header('Cache-Control', 'no-store')
+        self.send_header('X-Content-Type-Options', 'nosniff')
+        self.send_header('Referrer-Policy', 'no-referrer')
+        self.send_header('Content-Security-Policy',
+                         "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'")
+        self.end_headers()
+        self.wfile.write(data)
+
+    def do_GET(self):
+        if self.headers.get('Host') != self.server.host or self.path not in ASSETS:
+            return self.send_bytes(404, b'{}')
+        name, mime = ASSETS[self.path]
+        self.send_bytes(200, (HERE/'web'/name).read_bytes(), mime)
+
+    def do_POST(self):
+        if (self.path != '/api' or self.headers.get('Host') != self.server.host or
+                self.headers.get('Origin') != 'http://'+self.server.host or
+                not secrets.compare_digest(self.headers.get('X-Session','').encode(), self.server.token.encode())
+                or self.headers.get_content_type() != 'application/json'):
+            # On Windows, closing with unread POST data can reset the socket
+            # before the browser receives 403. Discard small bodies unparsed.
+            try:
+                length = int(self.headers.get('Content-Length', '0'))
+                if 0 < length <= 65536:
+                    self.connection.settimeout(1)
+                    self.rfile.read(length)
+            except (ValueError, OSError):
+                pass
+            return self.send_bytes(403, b'{}')
+        try:
+            length = int(self.headers.get('Content-Length', '0'))
+            if not 0 < length <= 65536:
+                raise ValueError('请求长度错误。')
+            data = json.loads(self.rfile.read(length))
+            if not isinstance(data, dict):
+                raise ValueError('请求格式错误。')
+            self.server.last_seen = time.monotonic()
+            result = self.server.controller.api(data)
+            raw = json.dumps(result, ensure_ascii=False).encode()
+        except (ValueError, TypeError, OSError, KeyError) as exc:
+            return self.send_bytes(400, json.dumps(dict(error=str(exc))).encode())
+        self.send_bytes(200, raw)
+
+
+def make_server(controller):
+    server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    server.controller = controller
+    server.token = secrets.token_hex(32)
+    server.host = '127.0.0.1:' + str(server.server_port)
+    server.url = f'http://{server.host}/#{server.token}'
+    server.last_seen = time.monotonic()
+    server.timeout = 1
+    return server
+
+
+def launch():
+    import msvcrt
+    runtime = backup.HERE/'.local'
+    runtime.mkdir(exist_ok=True)
+    with (runtime/'session').open('a+b') as lock:
+        lock.seek(0)
+        try:
+            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            lock.seek(1)
+            url = lock.read().decode('ascii')
+            if not re.fullmatch(r'http://127\.0\.0\.1:\d{1,5}/#[0-9a-f]{64}', url):
+                raise RuntimeError('窗口正在启动，请稍后再试。')
+            webbrowser.open(url)
+            return
+        controller = Controller()
+        with make_server(controller) as server:
+            lock.truncate(0)
+            lock.write(b' '+server.url.encode('ascii'))
+            lock.flush()
+            try:
+                controller.start({'kind':'refresh'})
+                if not webbrowser.open(server.url):
+                    raise RuntimeError('请先设置默认浏览器。')
+                while controller.busy or time.monotonic() - server.last_seen < 240:
+                    server.handle_request()
+            finally:
+                lock.truncate(0)
+
+
+def self_test():
+    """Exercise packaged resources and loopback serving without contacting a phone."""
+    import threading
+    import urllib.request
+    from PIL import Image
+    Image.init()
+    if 'JPEG' not in Image.OPEN:
+        raise RuntimeError('JPEG support unavailable')
+    with make_server(None) as server:
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        try:
+            opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+            for route in ASSETS:
+                with opener.open('http://' + server.host + route, timeout=5) as response:
+                    if not response.read():
+                        raise RuntimeError('Missing asset ' + route)
+        finally:
+            server.shutdown()
+            thread.join()
+
+
+if __name__ == '__main__':
+    if sys.argv[1:] == ['--self-test']:
+        self_test()
+        sys.exit(0)
+    try:
+        launch()
+    except Exception as exc:
+        if sys.stderr is None and os.name == 'nt':
+            import ctypes
+            ctypes.windll.user32.MessageBoxW(0, str(exc), '相册备份启动失败', 16)
+        else:
+            raise
