@@ -1,92 +1,111 @@
-# Backup · Android 相册备份助手
+<div align="center">
 
-通过 USB 和 ADB 将 Android 手机的照片、视频备份到 Windows。保留原文件字节和目录结构，可在资源管理器中直接打开。界面运行在本机浏览器，无需云端账号。已在 Windows 11 和小米 14 Pro 上测试，其他手机的存储权限及系统工具可能有差异。
+<img src="web/logo.svg" width="80" height="80" alt="Backup">
 
-**[下载 Windows x64 便携版](https://github.com/China-Pony/Backup/releases/latest)** · [使用说明](使用说明.md) · [MIT 许可证](LICENSE)
+# Backup
 
-## 快速开始
+**把 Android 相册备份到 Windows**
 
-1. 下载 Release 中的 Windows x64 ZIP，完整解压至可写目录并双击 `Backup.exe`。保留旁边的 `_internal` 文件夹。便携版已包含 Python 和 Pillow。
-2. 若未安装 ADB，按界面中的「配置连接」阅读并接受 Google 许可后下载。用数据线连接手机，打开 USB 调试，解锁并授权受信任的电脑。
-3. 选择手机目录和电脑上的独立备份目录。便携版初始位置为用户目录下的 `Pictures\AndroidBackup`。已有备份的用户请选择原备份根目录，核对识别出的文件和可用空间。
-4. 点「扫描手机」，确认变更范围、容量和预计耗时后开始备份。首次建议使用「只增不删」。自动备份默认关闭。
+USB 直连，按原目录保存照片和视频。<br>下次连接，只传有变化的文件。
 
-## 功能与边界
+[![最新版本](https://img.shields.io/github/v/release/China-Pony/Backup?label=Release&color=2858db)](https://github.com/China-Pony/Backup/releases/latest) [![Windows x64](https://img.shields.io/badge/Windows-x64-2858db)](https://github.com/China-Pony/Backup/releases/latest) [![MIT License](https://img.shields.io/badge/License-MIT-087456)](LICENSE)
 
-- **只增不删**会保留手机已删除的文件。**镜像模式**会在确认后将所选范围内多余的受管副本移入电脑回收区。两种模式均不删除手机原件。
-- 支持增量比较、断点续传、SHA-256 校验、重复内容识别、多盘复制、备份恢复、离线相册和可选通知。
-- 仅处理共享存储中可读的本地文件。云端原件、私有应用数据、系统相册分组和收藏状态可能无法读取。
-- ADB 和 smartctl 不随便携版分发。完整 SMART 数据需要可用的 smartctl 和相应权限。HEIC 预览依赖额外解码支持，原文件备份不受影响。
-- 备份和本地日志未加密。请保护备份盘，并避免公开 `.local`、备份索引及含个人路径的报告。
+**[下载便携版](https://github.com/China-Pony/Backup/releases/latest)** · [使用手册](使用说明.md) · [开发指南](DEVELOPMENT.md) · [反馈问题](https://github.com/China-Pony/Backup/issues)
 
-## 开发环境
+</div>
 
-- Python 3.12 或 3.13。核心备份使用标准库。相册预览和 EXIF 读取需要 Pillow，可选 pillow-heif 增加 HEIC 支持。插件缺失时仍可备份原件。请在启动脚本实际使用的 Python 环境中安装。
-- 真机操作需要 [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)。放在项目下的 `platform-tools` 目录，或把 `adb.exe` 加入 PATH。
-- 前端使用 HTML、CSS、JavaScript 和本地 SVG，无构建步骤，无外部 CDN。默认浏览器需支持原生 dialog。
-- 源码版可双击 **启动备份助手.cmd**。无自定义设置时沿用历史 F 盘默认路径，首次运行请先选择本机可用的备份目录。不要将备份写到源码树内。
+![Backup 备份概览，可选择手机目录、电脑保存位置、校验方式和备份模式](docs/images/overview.png)
 
-```powershell
-python.exe -X utf8 -B -m unittest -v
-python.exe -X utf8 -B app.py
+## 第一次备份
+
+1. **解压并启动。** 从 [Releases](https://github.com/China-Pony/Backup/releases/latest) 下载文件名以 `windows-x64.zip` 结尾的便携包，完整解压到可写目录，双击 `Backup.exe`。界面在本机浏览器中打开，无需安装 Python 或注册账号。
+2. **连接手机。** 若缺少 ADB，点击「配置连接」，阅读并接受 Google 许可后安装。用 USB 数据线连接手机，开启 USB 调试，解锁并授权这台电脑。[查看连接步骤](使用说明.md#第一次连接)
+3. **选好两端的目录。** 在「备份概览」勾选相机、截图等手机目录，再选择电脑上的备份文件夹。建议每部手机使用独立目录。已有备份时，选回原备份根目录。
+4. **先扫描，再确认。** 点击「扫描手机」，核对目标路径、文件变更和预计耗时，再开始备份。完成后，打开「当前备份」即可在资源管理器里查看原图。
+
+例如，选择 `E:\家庭相册` 作为备份位置后，手机上的照片会保留熟悉的路径。
+
+```text
+E:\家庭相册\
+├── 当前备份\
+│   ├── DCIM\Camera\IMG_001.jpg
+│   ├── Pictures\Screenshots\Screenshot_002.png
+│   └── Movies\VID_003.mp4
+└── 回收区\
 ```
 
-Windows x64 打包使用 Python 3.13、Pillow 13.0.0 和 PyInstaller 6.22.3。在干净的虚拟环境内安装依赖后，从项目根目录运行以下命令。分发时请附带项目及运行依赖的许可证和使用说明。
+## 手机删了照片，电脑上还在吗？
 
-```powershell
-python -m pip install Pillow==13.0.0 PyInstaller==6.22.3
-python -m PyInstaller --windowed --onedir --noupx --name Backup --add-data "web:web" app.py
-Start-Process -FilePath .\dist\Backup\Backup.exe -ArgumentList '--self-test' -Wait -PassThru -WindowStyle Hidden
-```
+**想给手机腾空间，建议选「只增不删」。** 两种模式都只读取手机，区别在于如何处理电脑上的副本。
 
-## 界面设计和回归测试
+| 手机上发生的变化 | 只增不删 | 镜像模式 |
+| :--- | :--- | :--- |
+| 新拍照片或视频 | 增量备份到对应目录 | 增量备份到对应目录 |
+| 编辑并覆盖原图 | 保存新版，旧版移入回收区 | 保存新版，旧版移入回收区 |
+| 删除文件 | **电脑副本原地保留** | 确认后将对应副本移入回收区 |
+| 移动或重命名 | 保留旧路径，内容匹配时复用本地副本 | 一对一匹配时，经确认后调整本地路径 |
 
-各页的布局选择和复测重点见 [界面设计审查](界面设计审查.md)。可选的前端测试需要本机 Edge、Node.js 和 playwright-core。运行 `python -B -X utf8 qa_ui.py` 前，请保证 Node.js 能从项目或 NODE_PATH 找到 playwright-core。运行程序本身无需 Node.js。测试使用临时目录、模拟手机和被拦截的系统通知及关机调用。截图写入 `.local/ui-review/`，不会提交到 Git。
+> [!IMPORTANT]
+> 切换到镜像模式时，以前保留的已删照片也可能出现在移除清单里。确认前请逐项核对。助手的「回收区」是备份目录下的独立文件夹，不会自动清空。[了解同步范围与恢复方式](使用说明.md#选择备份模式)
 
-## 模块
+## 一次增量备份，要传多少？
 
-| 位置 | 职责 |
-|---|---|
-| gallery.py | 从目录索引生成离线相册，按需读取 EXIF，按页解码缩略图和大图 |
-| task_tools.py | Windows 通知、本机任务日志和仅单次有效的关机倒计时 |
-| `backup.py` | USB 设备识别、目录扫描、差异计算、流式传输、校验与历史归档读取 |
-| `folder_store.py` | 原图增量计划、镜像核对、回收区、文件索引、分批提交和中断恢复 |
-| `reuse.py` | 按大小筛选并按 SHA-256 分组，匹配本地副本、同批重复文件和一对一移动 |
-| `migration.py` | 比较两处备份，按文件复制与回读校验，合并目标独有记录，管理迁移中断标记 |
-| `versions.py` | 离线版本和回收区列表、预览、批量另存、受限清理 |
-| `resume.py` | 跨进程写锁、临时防休眠、分包断点、前缀摘要验证及 TAR 续传边界 |
-| `adb_stream.py` | 通过本机已获授权的 ADB 服务传输 Shell v2 原始二进制流，隔离标准错误，检查远程退出码 |
-| `desktop.py` | 单任务控制器、手机信息、进度与取消、查找和安全恢复 |
-| `destinations.py` | Windows 磁盘枚举、备份位置路径校验、卷身份检查和文件夹浏览 |
-| `maintenance.py` | 备份检查、对照历史摘要修复、遗漏目录与逐文件变更报告 |
-| `health.py` | Windows 目标物理盘映射、只读 SMART 采集、温度和磁盘事件 |
-| `timing.py` | 按增量文件数、字节数和实际分包数估算时长，分阶段学习本机速度 |
-| `app.py` | 单实例启动和本地 HTTP 服务，绑定 127.0.0.1 随机端口，检查来源和会话凭据 |
-| `platform_tools.py` | 根据 Google 稳定版清单准备 Windows ADB，仅在用户接受许可并点击下载时运行 |
-| `web/` | 浏览器界面、样式和插图 |
-| `test_*.py` | 临时目录、模拟设备、两种同步策略、进程中断及计时测试，不访问真实手机或个人归档 |
+下面的示例中，手机里有 **18,760** 个文件，其中 **18,640** 个可以跳过。这次只需传输 **114** 个新增文件和 **6** 个修改文件，共 **3.2 GB**。
 
-## 维护约定
+| [增量备份预览](docs/images/preview.png) | [统计中心](docs/images/coverage.png) |
+| :---: | :---: |
+| ![增量预览，列出待传容量、预计耗时和目标路径](docs/images/preview.png) | ![统计中心，显示已覆盖的文件比例、待备份总量与回收区占用](docs/images/coverage.png) |
+| 开始前查看文件变更和预计耗时 | 对照手机和电脑，查看还有多少文件待备份 |
 
-- 索引的可选字段 `events` 和 `versions` 与文件批次一起提交。旧索引默认没有历史元数据。回收区只扫描助手命名的操作目录，清理仅使用服务端列表中的文件标识，执行前重新检查版本和文件指纹。
-- 迁移保持源目录不变。目标使用同卷暂存、逐文件校验、最后提交索引，存在 `.migration.json` 时须回到原位置继续比较。不要将目标的未托管文件作为可覆盖副本。
+*截图均使用模拟数据。覆盖率按文件路径、大小和修改时间等信息估算。要验证文件内容，请使用 [SHA-256 校验](使用说明.md#原图与校验)。*
 
-- USB 分包、独立本地复制和直接移动分别估算时间和占用。优先保留匹配断点中的文件列表。复用来源必须是稳定的已索引文件或本次先提交的 USB 原件。镜像直接移动前需明确确认，移动和文件时间变化要能通过事务日志回滚。修复流程禁止复用。
+## 长期管理相册
 
-- SMART 采集优先使用本机已校验的 `.local/smart/smartctl.exe`，其他环境可将 smartmontools 的 smartctl.exe 加入 PATH。工具未纳入 Git。缺少工具时仍尝试显示 Windows 状态和可靠性计数器。
-- 自动备份默认关闭，通过本地设置保存获准手机的标识摘要与目标卷绑定关系。仅在页面轮询时触发，只允许只增不删。支持重连触发、间隔、电量及充电条件。提醒独立开关，按卷与路径记录成功时间。完整性报告在内存中保存，修复前后需匹配历史原图 SHA-256。
-- `insights.py` 负责目录式备份统计及只读空间报告。覆盖率基于元数据估算。双盘候选须核实设备、物理盘、卷、磁盘健康、索引和手机及两份副本的 SHA-256。报告留在内存中，可手动导出。专项测试见 `test_insights.py`。
+- **传输中断了** — 重新连接原手机并扫描，助手会核验断点。已提交的批次会跳过，符合条件的大视频可以从文件中途继续。[断点续传](使用说明.md#暂停和断点续传)
+- **担心硬盘上的原图损坏** — 运行完整性检查，查找丢失或内容异常的文件。手机上仍有匹配原件时，可从手机修复。[检查与修复](使用说明.md#备份维护)
+- **想再存一份** — 比较两块硬盘的差异，复制并校验副本。空间释放助手可核对两份备份，只生成建议。[多盘迁移](使用说明.md#多硬盘备份与迁移) · [空间释放助手](使用说明.md#空间释放助手)
+- **想找回一张旧照片** — 手机离线时也能按拍摄月份浏览，或按文件名查找历史版本并另存。[照片浏览](使用说明.md#浏览已备份照片) · [历史版本](使用说明.md#历史版本与回收区)
+- **希望连接后自动备份** — 在「计划与提醒」中设置间隔、电量和充电条件。自动备份默认关闭，仅在助手页面打开时按「只增不删」运行。[自动备份](使用说明.md#连接后自动备份)
 
-- 图形界面使用临时 TAR 传输增量，每批校验后按相对路径发布普通文件。操作前写入 `.folder-transaction.json`，以原子替换 `.folder-index.json` 为提交点。启动刷新或扫描时持锁恢复未完成的文件移动。已提交的批次在下次扫描时跳过。
-- 镜像仅处理所选范围内由助手管理的内容。预览令牌绑定本次清单，移除文件或空目录需要确认。断线导致清单改变、曾使用的根目录不可用、出现未托管文件或 Windows 路径冲突时停止操作。禁止递归删除当前备份，禁止自动清空回收区。
-- 已有的 pack 目录存放 TAR、清单和清单 SHA-256。删除或重排这些目录会破坏清单链。保留对早期 plan.json 格式的读取。
-- 未完成的分包在同卷 `.resume-*` 目录中保存。数据刷盘后才原子替换 `progress.json`，记录 `batch.json` 摘要、可用前缀长度、SHA-256 和接收完成标识。按设备、上一个清单摘要、包序号、路径、大小及时间匹配。只能使用新扫描清单中完全匹配的行构造手机命令。
-- 写入流程通过操作系统文件锁串行化。续传先验证前缀，再用 Toybox dd 续读中断文件的剩余数据，随后接回正常的 TAR 流。续传包强制回读并对照手机摘要。普通磁盘异常和校验错误不自动重试。图形界面仅在 ADB 传输断开时尝试恢复。
-- 相册只接受当前会话的报告 ID 和行号。预览通过已有的本机认证接口传输，最多并发解码两张。拍摄日期缓存在 `.local/photo-dates.json`，日志保存在 `.local/tasks.json`。限速由断点写入器通知控制器执行，不将受限写入速度用于校准默认速度。
-- 关机倒计时由页面轮询推进。测试必须拦截 `task_tools.shutdown`，避免产生真实关机请求。专项测试见 `test_experience.py`。
-- 图形界面的目录偏好与会话文件位于 `.local/`。平台工具、本机偏好和归档都排除在 Git 之外。
-- `.local/settings.json` 的 `destination` 是备份根目录，`destinationVolume` 以字符串保存目标卷的 `st_dev`。浏览仅查看备份清单，禁止在任务期间切换。确认后更新全局传输路径并清除旧预览、计时、恢复路径和搜索结果。不同卷复用原盘符时须重新选择。
-- `.local/timing.json` 只存最近一组手机与目标卷的组合摘要和各阶段耗时倍率。删除后恢复参考速度。预览范围取模型时长的 80% 至 135%，用于安排时间。实时估算用单调时钟和整次任务各阶段的累计进度，避免切换分包后清零。
-- `.local/volume-warning.json` 是可选的本机检查记录。仅当其中的 volume 与当前备份卷的 st_dev 一致时，界面才显示 message 中的历史提示。它不会自动诊断硬盘健康。
-- 服务只向持会话凭据的本机页面开放操作。目录来自手机共享存储，必须检查路径和引用参数。恢复只输出精确匹配的普通文件，禁止整包直接解压到用户目录。
-- 真机回归应覆盖 USB 授权、中文和空格目录、真实 HEIC / 动态照片、超大视频、拔线重试、相同清单零增量以及逐文件核对和恢复。模拟测试无法代替真机验证。
+## 常见问题
+
+<details>
+<summary><strong>支持哪些手机？能备份微信图片和云相册吗？</strong></summary>
+
+已在 Windows 11 和小米 14 Pro 上测试。其他 Android 设备的兼容性取决于 ADB、系统工具和存储权限。可以选择共享存储中可读的微信图片目录。仅存在云端的原图、应用私有数据、收藏状态和系统相册分组不在备份范围内。
+
+</details>
+
+<details>
+<summary><strong>备份完成后，能直接整理电脑上的照片吗？</strong></summary>
+
+可以直接浏览，也可以复制到其他文件夹后编辑。请保留「当前备份」内的原路径和备份根目录下的隐藏索引，避免影响增量识别。要换硬盘，请使用[多硬盘备份与迁移](使用说明.md#多硬盘备份与迁移)。
+
+</details>
+
+<details>
+<summary><strong>照片会被压缩吗？HEIC、RAW 和视频怎么办？</strong></summary>
+
+助手按原始字节复制文件，保留文件内的 EXIF 等元数据。相册缩略图只用于预览。部分 HEIC、RAW 文件可能需要其他软件才能打开，仍可备份原件。[原图与校验](使用说明.md#原图与校验)
+
+</details>
+
+<details>
+<summary><strong>需要联网吗？照片和日志存在哪里？</strong></summary>
+
+备份通过 USB 和 ADB 在本机完成，照片不会上传到云端。首次在线下载 ADB 需要网络，也可以自行准备 [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)。备份保存在所选磁盘，设置和日志位于程序目录的 `.local`。这些文件未加密，分享日志前请隐去个人路径和设备信息。
+
+</details>
+
+<details>
+<summary><strong>便携版还需要安装什么？</strong></summary>
+
+便携版包含 Python 和 Pillow，请保留 `Backup.exe` 旁的 `_internal` 文件夹。ADB 和 smartctl 需另行准备。ADB 用于连接手机，smartctl 可选，用于读取更完整的硬盘健康信息，部分数据需要额外权限。发布包未做代码签名，可用发布页的 `SHA256SUMS.txt` 核对下载文件。
+
+</details>
+
+## 参与开发
+
+欢迎通过 [Issues](https://github.com/China-Pony/Backup/issues) 报告兼容性问题。请附上 Windows 版本、手机型号、Android 版本、复现步骤和脱敏后的错误提示。
+
+[从源码运行、测试与打包](DEVELOPMENT.md) · [界面设计审查](界面设计审查.md) · [MIT License](LICENSE)
