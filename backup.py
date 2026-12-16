@@ -30,6 +30,7 @@ TAR = 'cd /sdcard && toybox tar -cf - --null -T -'
 GB = 10**9
 ADB = None
 SERIAL = None
+WIRELESS = None
 PART_LIMIT = 8 * GB
 QUIET = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
@@ -86,13 +87,18 @@ def connect():
     ADB = adb_path()
     check(ADB, '未找到 adb.exe，请将 Google 官方 platform-tools 文件夹放在脚本旁。')
     try:
-        SERIAL = tool([ADB, '-d', 'get-serialno'], timeout=30).decode().strip()
+        SERIAL = WIRELESS or tool([ADB, '-d', 'get-serialno'], timeout=30).decode().strip()
         check(SERIAL and SERIAL != 'unknown', '未找到手机。')
         check(tool([ADB, '-s', SERIAL, 'get-state'], timeout=15).strip() == b'device',
               '手机未就绪。')
     except ValueError as exc:
         raise ValueError('请只连接一部手机，解锁并授权 USB 调试后重试。' + str(exc)) from exc
-    return hashlib.sha256(SERIAL.encode()).hexdigest()
+    identity=SERIAL
+    if WIRELESS:
+        identity=tool(shell('getprop ro.serialno'),timeout=12).decode().strip()
+        check(re.fullmatch(r'[a-zA-Z0-9_.-]{4,128}',identity) and identity.lower()!='unknown',
+              '无线连接无法确认硬件序列号，请改用 USB。')
+    return hashlib.sha256(identity.encode()).hexdigest()
 
 
 def valid_folder(value):

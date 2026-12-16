@@ -33,7 +33,7 @@ def build(output):
         licenses=folder/'licenses'
         licenses.mkdir()
         shutil.copy(Path(sys.base_prefix)/'LICENSE.txt',licenses/'Python.txt')
-        for name in ('Pillow','PyInstaller'):
+        for name in ('Pillow','PyInstaller','cryptography','cffi','pycparser'):
             for p in metadata.files(name):
                 if '.dist-info/licenses/' in str(p):
                     shutil.copy(p.locate(),licenses/(name+'-'+p.name))

@@ -255,3 +255,79 @@ class ProductTests(ReleaseFixture):
         with self.assertRaises(ValueError):
             product.metadata(data,False)
         self.assertGreater(product.version('v1.10.0'),product.version('v1.9.9'))
+
+class EndpointTests(ReleaseFixture):
+    def test_wireless_identity_and_pairing(self):
+        import wireless
+        with patch.object(b,'WIRELESS',None):
+            usb=b.connect()
+            with patch.object(b,'tool',return_value=b'Successfully paired') as tool:
+                self.c.api(dict(op='wireless',action='pair',address='192.168.1.4:30333',code='123456'))
+                self.assertNotIn('123456',tool.call_args.args[0])
+                self.assertEqual(tool.call_args.args[1],b'123456\n')
+            def fake(args,data=None,timeout=None):
+                if args[-1]=='getprop ro.serialno':
+                    return b'simulated\n'
+                if 'connect' in args:
+                    return b'connected'
+                return self.phone.tool(args,data,timeout)
+            with patch.object(b,'tool',side_effect=fake):
+                self.c.api(dict(op='wireless',action='connect',address='192.168.1.4:30999'))
+                self.assertEqual(b.connect(),usb)
+                self.assertEqual(b.SERIAL,'192.168.1.4:30999')
+                self.apply()
+            for invalid in ['8.8.8.8:80','127.0.0.1:22','192.168.1.1:65536','localhost:5555']:
+                with self.assertRaises(ValueError):
+                    wireless.address(invalid)
+
+    def test_network_identity(self):
+        import destinations,ctypes,os
+        if os.name!='nt':
+            self.skipTest('Windows')
+        def share(drive,buf,size):
+            buf.value=self.share
+            return 0
+        with patch.object(ctypes.windll.kernel32,'GetDriveTypeW',return_value=4), \
+             patch.object(ctypes.windll.mpr,'WNetGetConnectionW',side_effect=share):
+            self.share=r'\\nas\photos'
+            identity=destinations.check(b.ROOT)
+            self.assertTrue(identity.startswith('nas-'))
+            self.share=r'\\nas\second'
+            with self.assertRaises(ValueError):
+                destinations.check(b.ROOT,identity)
+
+    def test_encrypted_versions_and_failure(self):
+        import vault
+        if not vault.AESGCM:
+            self.skipTest('requires cryptography')
+        self.phone.files['DCIM/large.mp4']=b'x'*(vault.BLOCK+1)
+        self.phone.files['DCIM/empty.jpg']=b''
+        self.apply()
+        folder=self.phone.root/'encrypted'
+        opts=self.c.api(dict(op='vaultList',path=str(folder)))
+        opts.pop('rows')
+        opts['password']='example-password'
+        self.job('vaultSave',**opts)
+        first=vault.history(folder)[0]
+        self.job('vaultSave',**opts)
+        self.assertEqual(len(list(folder.glob('*.blob'))),4)
+        for p in folder.iterdir():
+            self.assertNotIn(self.camera.encode(),p.read_bytes())
+        self.phone.files[self.camera]=b'changed'
+        self.apply()
+        self.job('vaultSave',**opts)
+        opts['snapshot']=first
+        self.job('vaultCheck',**opts)
+        self.job('vaultRestore','error',**dict(opts,password='wrong-password'))
+        self.job('vaultRestore',**opts)
+        self.assertEqual((self.c.restored/self.camera).read_bytes(),b'original')
+        self.assertEqual((self.live/self.camera).read_bytes(),b'changed')
+        self.assertEqual((self.c.restored/'DCIM/large.mp4').read_bytes(),self.phone.files['DCIM/large.mp4'])
+        blob=max(folder.glob('*.blob'),key=lambda p:p.stat().st_size)
+        with blob.open('r+b') as f:
+            f.seek(200)
+            f.write(b'broken')
+        self.job('vaultRestore','error',**opts)
+        self.assertEqual(len(list(self.c.restored.parent.iterdir())),1)
+        self.assertEqual(len(vault.history(folder)),3)
+        self.assertNotIn(opts['password'],str(self.c.snapshot()))

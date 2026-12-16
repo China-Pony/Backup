@@ -77,3 +77,9 @@ Start-Process -FilePath .\dist\Backup\Backup.exe -ArgumentList '--self-test' -Wa
 - `.local/volume-warning.json` 是可选的本机检查记录。仅当其中的 volume 与当前备份卷的 st_dev 一致时，界面才显示 message 中的历史提示。它不会自动诊断硬盘健康。
 - 服务只向持会话凭据的本机页面开放操作。目录来自手机共享存储，必须检查路径和引用参数。恢复只输出精确匹配的普通文件，禁止整包直接解压到用户目录。
 - 真机回归应覆盖 USB 授权、中文和空格目录、真实 HEIC / 动态照片、超大视频、拔线重试、相同清单零增量以及逐文件核对和恢复。模拟测试无法代替真机验证。
+
+## v2 构建与测试
+
+Windows 上使用 Python 3.13、Pillow 13.0.0、cryptography 51.0.1、PyInstaller 6.22.3 及 Inno Setup 6。运行 `python -B -X utf8 build_release.py` 构建 ZIP、当前用户安装程序和校验清单。GitHub Actions 默认在 main 和 PR 上测试，手动运行时可勾选 publish 发布正式版本。
+无线通道使用 [Android 无线调试配对](https://developer.android.com/tools/adb#connect-to-a-device-over-wi-fi)，不保存配对码。NAS 通过 Windows 映射及共享标识校验。
+加密副本用 Scrypt 派生主密钥，为每次写入用随机盐及文件标签派生独立 AES-256-GCM 子密钥。按块使用递增计数器和经过认证的结束帧。参见 [cryptography 的 AEAD 说明](https://cryptography.io/en/latest/hazmat/primitives/aead/)。新快照在回读校验后才发布。

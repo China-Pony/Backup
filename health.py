@@ -23,6 +23,8 @@ def read_json(args):
 
 def measure(root, volume, notice=''):
     destinations.check(root, volume)
+    if str(volume).startswith('nas-'):
+        raise ValueError('映射的网络驱动器不提供本地 SMART，请到 NAS 管理界面检查。')
     if not re.fullmatch('[A-Za-z]:', root.drive):
         raise ValueError('无法定位物理磁盘。')
     cmd = r"""

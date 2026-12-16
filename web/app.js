@@ -334,7 +334,7 @@ function paint() {
          .join('')
      : ''
  }</div>
- ${['recoverVersions','restore'].includes(j.kind) && j.status === 'success' ? button('openRestore', '打开目录', 'link') : ''}${button('dismiss','','circle','close','aria-label="关闭任务消息"')}</div>`
+ ${['recoverVersions','restore','vaultRestore'].includes(j.kind) && j.status === 'success' ? button('openRestore', '打开目录', 'link') : ''}${button('dismiss','','circle','close','aria-label="关闭任务消息"')}</div>`
       : '')
   if (noticeMarkup!==notices) {
     $('#notice').innerHTML=notices
@@ -357,7 +357,7 @@ function paint() {
     view,
     s.connection,
     s.phone,
-    s.locationId,s.language,s.updates,s.theme,s.welcome,s.standalone,s.tray,s.trayStatus,s.patrol,s.rules,
+    s.locationId,s.wireless,s.language,s.updates,s.theme,s.welcome,s.standalone,s.tray,s.trayStatus,s.patrol,s.rules,
     s.album,s.alerts,s.limit,s.stats,s.space,s.autoNote,s.interval,s.chargingOnly,s.batteryMin,s.remind,s.activity,
     s.audit, s.omissions, s.duplicates, s.automatic, s.health?.checked, s.transfer, s.versions,
     s.storage?.exists,
@@ -528,12 +528,12 @@ function phone() {
   const s = state,
     p = s.phone,
     online = s.connection === 'online'
-  return `<section class="panel device"><div class="headline"><h2>USB 设备</h2><span class="pill ${online?'ok':'caution'}">${statusNames[s.connection]}</span></div>
+  return `<section class="panel device"><div class="headline"><h2>${s.wireless?'无线设备':'USB 设备'}</h2>${button('wirelessPanel','无线连接','secondary','phone',disabled())}<span class="pill ${online?'ok':'caution'}">${statusNames[s.connection]}</span></div>
  ${toolRow(
    'phone',
    esc(p.model || '小米 14 Pro'),
    online
-     ? ['已通过 USB 连接', p.android ? 'Android ' + p.android : '', p.os].filter(Boolean).join(' · ')
+     ? [s.wireless?'已通过 Wi-Fi 连接':'已通过 USB 连接', p.android ? 'Android ' + p.android : '', p.os].filter(Boolean).join(' · ')
      : s.connectionInfo,
    button(
      s.paused ? 'resume' : 'detect',
@@ -578,6 +578,7 @@ async function rescueResult() {
 }
 function libraryTools() {
   return `<section class="panel"><h2>副本与历史版本</h2>
+  ${toolRow('shield','加密副本','使用独立密码增量加密当前备份，核验或恢复到新目录。',button('vaultPanel','管理加密副本','secondary','',disabled()))}
   ${toolRow('drive','灾难恢复中心','重建索引、从另一块硬盘修复，或按时间点批量另存。',button('rescuePanel','打开','secondary','',disabled()))}
   ${toolRow('drive','多硬盘备份与迁移','比较差异，复制到第二个位置。校验通过后可切换，源文件完整保留。',
     `<div class="actions">${state.transfer?button('transferReport','查看差异','link','',disabled()):''}${button('compare','选择目标','secondary','',disabled())}</div>`)}
@@ -706,6 +707,27 @@ document.addEventListener('input',e=>{
     photoTimeout=setTimeout(drawPhotos,220)
   }
 })
+function wirelessPanel(){
+  showDialog('无线连接',`<p>在受信任的局域网中打开手机的开发者选项 → 无线调试。首次连接请选择「使用配对码配对设备」。</p>
+    <div class="searchbar"><input id="pairAddress" placeholder="配对 IP:端口"><input id="pairCode" inputmode="numeric" type="password" maxlength="6" autocomplete="off" placeholder="六位配对码">${button('pair','配对')}</div>
+    <p>配对后返回无线调试主页，填写该页显示的连接地址。连接端口通常与配对端口不同。</p>
+    <div class="searchbar"><input id="wifiAddress" placeholder="连接 IP:端口">${button('connect','连接 Wi-Fi','primary')}</div>
+    <p class="sub">仅本次运行使用无线连接。完成后请关闭手机无线调试。</p>${button('usb','切回 USB')}`)
+}
+let vaultSelection
+async function vaultPanel(path=''){
+  const info=path?await call('vaultList',{path}):null
+  vaultSelection=info
+  showDialog('加密副本',`<p>仅加密「当前备份」的副本，不会加密或移除原目录。可选择本地目录或已映射的 NAS 盘。</p>
+    <div class="searchbar"><input id="vaultPath" placeholder="独立加密目录的完整路径" value="${esc(info?.path)}">${button('vaultList','读取目录')}</div>
+    ${info?`<p>${esc(info.path)} · ${num(info.rows.length)} 份快照</p>
+    <p class="alert warning">忘记密码无法恢复。仅使用独立长密码，建议在另一块盘上保存副本。</p>
+    <div class="searchbar"><input id="vaultPassword" autocomplete="new-password" type="password" placeholder="至少 12 个字符"><input id="vaultRepeat" autocomplete="new-password" type="password" placeholder="保存时重复密码"></div>
+    <div class="actions space">${button('vaultSave','创建加密快照','primary')}</div>
+    ${info.rows.length?`<h3>核验或恢复快照</h3><p>恢复目标为 ${esc(state.destination)} 下的「已恢复文件」新目录。</p>
+      ${selectList('vaultSnapshot','加密快照',info.rows.map(k=>[k,k.slice(0,-9)]),info.rows[0])}
+      <div class="actions space">${button('vaultCheck','核验快照')}${button('vaultRestore','解密另存')}</div>`:''}`:''}`)
+}
 function policyPanel() {
   showDialog('备份策略',`<p>策略文件只包含所选手机目录、排除规则、校验和备份模式。导入或更换方案会关闭自动备份。</p>
     <div class="actions">${button('rulesPanel','排除规则','primary')}${button('exportPolicy','导出策略')}</div>
@@ -783,7 +805,7 @@ function preferences() {
     <p>备份完成、USB 中断、任务失败或检测到磁盘风险时提醒。Windows 通知设置可能影响显示。开启并保存后会发送测试通知。</p>
     <div class="actions">${button('close','取消')}${button('savePrefs','保存设置','primary')}</div>`)
 }
-const taskNames={ruleTest:'规则预览',rescue:'恢复核验',applyRescue:'灾难恢复',backup:'手动备份',auto:'自动备份',scan:'扫描',space:'空间检查',stats:'统计',album:'相册',power:'关机',alert:'通知',health:'硬盘健康',refresh:'刷新',test:'测速',repair:'修复',audit:'完整性检查',verify:'校验',restore:'恢复',migrate:'复制迁移',compare:'比较',duplicates:'重复检查',omissions:'遗漏检查',versions:'历史版本',purge:'清理回收区',recoverVersions:'恢复版本',install:'安装工具'}
+const taskNames={vaultSave:'加密快照',vaultCheck:'加密核验',vaultRestore:'解密另存',ruleTest:'规则预览',rescue:'恢复核验',applyRescue:'灾难恢复',backup:'手动备份',auto:'自动备份',scan:'扫描',space:'空间检查',stats:'统计',album:'相册',power:'关机',alert:'通知',health:'硬盘健康',refresh:'刷新',test:'测速',repair:'修复',audit:'完整性检查',verify:'校验',restore:'恢复',migrate:'复制迁移',compare:'比较',duplicates:'重复检查',omissions:'遗漏检查',versions:'历史版本',purge:'清理回收区',recoverVersions:'恢复版本',install:'安装工具'}
 async function taskHistory() {
   reportData=await call('tasks')
   const labels={success:'完成',error:'失败',stopped:'已取消',warning:'警告',info:'提示'}
@@ -1076,7 +1098,7 @@ async function openDestination(copy=false) {
   pcFolder = null
   showDialog(copy==='space'?'选择第二份备份':copy?'选择副本或迁移目标':'选择电脑备份位置', `<div id="pcPicker">
     ${copy==='space'?'<p>选择另一块物理硬盘上包含「当前备份」和索引的文件夹。只读取，不切换位置。</p>':copy?`<p class="sub">源位置 · ${esc(state.destination)}。请选择独立的目标文件夹。</p>`:''}
-    <div class="between"><b>本地与移动硬盘</b>${button('driveRefresh', '刷新磁盘', 'link', 'refresh')}</div>
+    <div class="between"><b>本地、移动硬盘和已映射 NAS</b>${button('driveRefresh', '刷新磁盘', 'link', 'refresh')}</div>
     <div id="drives">正在检测磁盘…</div>
     <div class="searchbar"><button class="circle" data-act="pcUp" disabled aria-label="上一级文件夹">${icon('back')}</button>
       <input id="pcPath" aria-label="备份文件夹完整路径" autocomplete="off" spellcheck="false" placeholder="输入或粘贴完整路径">
@@ -1094,7 +1116,7 @@ async function refreshDrives() {
   pcDrives = drives
   $('#drives').innerHTML = drives.map((d, i) =>
     `<button class="pc-drive" data-act="pcDrive" data-i="${i}" aria-pressed="false">
-      <span class="label">${icon('drive')}${esc(d.drive)}</span>
+      <span class="label">${icon('drive')}${esc(d.drive)}${d.network?' · NAS':''}</span>
       <progress class="${d.free<20e9?'low':''}" max="${d.total}" value="${d.total - d.free}" aria-label="已用空间"></progress>
       <small>${gib(d.free)} 可用${d.free<20e9?' · 较少':''}</small>
     </button>`).join('') || '<p>没有找到可用磁盘</p>'
@@ -1287,6 +1309,24 @@ async function handle(act, i) {
     case 'dismiss':
       hiddenMessage=JSON.stringify([state.job?.kind,state.job?.message,state.job?.status])
       return paint()
+    case 'wirelessPanel': return wirelessPanel()
+    case 'pair': case 'connect': case 'usb': {
+      const code=$('#pairCode').value
+      $('#pairCode').value=''
+      await action('wireless',{action:act,code:act==='pair'?code:undefined,address:$(act==='pair'?'#pairAddress':'#wifiAddress').value})
+      if(act==='pair') return toast('配对成功，请填写无线调试主页上的连接端口。')
+      return close()
+    }
+    case 'vaultPanel': return vaultPanel()
+    case 'vaultList': return vaultPanel($('#vaultPath').value.trim())
+    case 'vaultSave': case 'vaultCheck': case 'vaultRestore': {
+      const {path,volume}=vaultSelection
+      if($('#vaultPath').value!==path) throw Error('路径已更改，请重新读取目录。')
+      const password=$('#vaultPassword').value,snapshot=$('#vaultSnapshot')?.value
+      if(password.length<12||act==='vaultSave'&&password!==$('#vaultRepeat').value) throw Error('请检查密码长度及两次输入。')
+      close()
+      return start(act,{path,volume,password,snapshot})
+    }
     case 'diagnostics':
       reportData=await call('diagnostics')
       return downloadReport()

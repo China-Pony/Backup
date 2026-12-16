@@ -20,3 +20,11 @@ Use a second physical disk for redundancy. A snapshot of the file index cannot r
 Update checks are optional. The installed build can launch the installer after confirmation and SHA-256 verification. Portable builds download a verified ZIP. Preserve .local and platform-tools when migrating. The offline diagnostic export contains no paths or device serials.
 
 [Development](DEVELOPMENT.md) · [License](LICENSE) · [Report an issue](https://github.com/China-Pony/Backup/issues)
+
+## Wireless, NAS and encrypted copies
+
+Use Android wireless debugging on a trusted private network. Pair with the six-digit code and pairing port, then connect to the separate connection port. Switch back to USB and disable wireless debugging when done. Only local IPv4 addresses are supported.
+
+Map an SMB share to a Windows drive letter first. Choose the mapped drive in the destination picker. The share must support byte locks, durable writes and same-volume renames. SMART-based automatic jobs are disabled on mapped drives.
+
+Encrypted copies are additional, versioned copies of indexed originals. Select a separate folder under Tools, enter a unique passphrase of at least 12 characters, and save. Verify the snapshot and restore to a new folder before relying on it. Losing the passphrase or vault-v1 header makes recovery impossible. Keep an independent copy.

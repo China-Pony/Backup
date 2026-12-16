@@ -1,5 +1,6 @@
 """Windows local drive discovery and read-only backup directory selection."""
 import ctypes
+import hashlib
 import os
 from pathlib import Path, PureWindowsPath
 import re
@@ -23,7 +24,15 @@ def parse(value):
 
 
 def volume(path):
-    if os.name == 'nt' and ctypes.windll.kernel32.GetDriveTypeW(path.anchor) not in (2, 3):
+    kind=ctypes.windll.kernel32.GetDriveTypeW(path.anchor) if os.name=='nt' else 3
+    if kind==4:
+        buf=ctypes.create_unicode_buffer(32768)
+        size=ctypes.c_ulong(len(buf))
+        if ctypes.windll.mpr.WNetGetConnectionW(path.drive,buf,ctypes.byref(size)) or not buf.value.startswith('\\\\'):
+            raise ValueError('无法确认网络驱动器对应的共享，请重新映射。')
+        identity=buf.value.casefold()+'|'+str(os.stat(path.anchor).st_dev)
+        return 'nas-'+hashlib.sha256(identity.encode()).hexdigest()
+    if kind not in (2, 3):
         raise ValueError('请接入本地硬盘或移动硬盘，或重新选择备份位置。')
     # st_dev can exceed the exact integer range of a JavaScript Number.
     return str(os.stat(path.anchor).st_dev)
@@ -39,7 +48,7 @@ def drives():
         except (OSError, ValueError):
             continue
         result.append(dict(path=anchor, drive=path.drive or anchor, volume=identity,
-                           free=usage.free, total=usage.total))
+                           network=identity.startswith('nas-'), free=usage.free, total=usage.total))
     return result
 
 

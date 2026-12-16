@@ -24,6 +24,8 @@ import versions
 import disaster
 import policies
 import product
+import wireless
+import vault
 import reuse
 import folder_store as files
 import platform_tools
@@ -189,7 +191,7 @@ class Controller:
         self.last_ping = self.last_detail = 0
         self.connected = None
         self.state = dict(**self.location_fields(), sources=b.ROOTS.split(), connection='checking',
-                          version=product.VERSION,language=pref.get('language','zh'),
+                          wireless=bool(b.WIRELESS),version=product.VERSION,language=pref.get('language','zh'),
                           updates=pref.get('updates') is True,
                           tray=pref.get('tray') is True,trayStatus='',standalone=pref.get('standalone',True),
                           theme=pref.get('theme','system'),welcome=pref.get('welcome',not self.settings.exists()),
@@ -558,7 +560,7 @@ class Controller:
         kind = params.get('kind')
         b.check(kind in ('refresh','scan','backup','verify','restore','test','install',
                          'audit','repair','omissions','duplicates','auto','compare','migrate',
-                         'versions','recoverVersions','purge','stats','space','album','rescue','applyRescue','ruleTest'), '无效任务。')
+                         'versions','recoverVersions','purge','stats','space','album','rescue','applyRescue','ruleTest','vaultSave','vaultRestore','vaultCheck'), '无效任务。')
         with self.lock:
             b.check(not self.exiting and not self.busy, '请等待当前任务结束。')
             self.check_location(params)
@@ -774,6 +776,14 @@ class Controller:
         return policies.filtered(b.inventory(self.state['roots'],self.state['allFiles']),self.state['rules'])
 
     def execute(self, kind, params):
+        if kind in ('vaultSave','vaultRestore','vaultCheck'):
+            volume=destinations.check(b.ROOT,self.volume)
+            self.progress('phase',label='处理加密副本')
+            message,folder=vault.execute(kind,params,volume)
+            if folder:
+                self.restored=folder
+                self.update(recovered=str(folder))
+            return message
         if kind=='ruleTest':
             rules=policies.rules(params['rules'])
             self.phone()
@@ -911,7 +921,7 @@ class Controller:
                                     usb=b.total(r for r in plan.usb if r[0].startswith(root + '/')),
                                     seen=root in plan.dirs))
             try:
-                volume = os.stat(b.ROOT.anchor).st_dev
+                volume = destinations.check(b.ROOT,self.volume)
             except OSError:
                 volume = None
             with self.lock:
@@ -961,7 +971,7 @@ class Controller:
         approved = (plan.absent, plan.missing, plan.prune, plan.renames)
         for attempt in range(MAX_RETRIES + 1):
             self.progress('phase', label='检查空间与备份清单')
-            b.check(os.stat(b.ROOT.anchor).st_dev == volume, '目标磁盘已改变，请重新扫描。')
+            b.check(volume and destinations.check(b.ROOT,volume)==volume,'目标磁盘已改变，请重新扫描。')
             try:
                 files.run(plan, self.effective_check())
                 return
@@ -1083,6 +1093,24 @@ class Controller:
 
     def api(self, data):
         op = data.get('op')
+        if op=='vaultList':
+            with self.lock:
+                self.check_location(data)
+                b.check(not self.busy,'请等待当前任务完成。')
+                folder=vault.directory(data['path'])
+                volume=destinations.check(folder)
+                return dict(path=str(folder),volume=volume,rows=vault.history(folder) if folder.exists() else [])
+        if op=='wireless':
+            with self.lock:
+                self.check_location(data)
+                b.check(not self.busy and not self.power.pending,'请先结束当前任务。')
+                wireless.configure(data)
+                if data['action']!='pair':
+                    self.connected=self.preview=None
+                    self.update(wireless=bool(b.WIRELESS),preview=None,paused=False,phone={})
+                    self.invalidate_insights()
+                    self.phone(required=False)
+                return self.snapshot()
         if op=='diagnostics':
             with self.lock:
                 return product.diagnostics(self)
@@ -1175,6 +1203,7 @@ class Controller:
                     device = self.phone()
                     b.check(self.auto_device in (None,device),'请先关闭原手机的自动备份，再绑定新手机。')
                     volume = destinations.check(b.ROOT, self.volume)
+                    b.check(not volume.startswith('nas-'),'网络盘无法核验硬盘健康，请执行手动备份。')
                     b.check(files.load()['device'] in (None,device), '当前备份属于其他手机。')
                 options={}
                 for key,allowed in [('interval',(0,1,6,12,24)),('batteryMin',(0,20,40,60,80)),('remind',(0,7,14,30))]:

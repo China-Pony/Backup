@@ -1,6 +1,9 @@
 'use strict'
 // Translate UI strings only. File rows, paths, user inputs and report bodies stay verbatim.
 const enLabels={
+ '无线设备':'Wireless device','无线连接':'Wireless debugging','配对':'Pair','连接 Wi-Fi':'Connect via Wi-Fi','切回 USB':'Switch to USB',
+ '加密副本':'Encrypted copy','管理加密副本':'Encrypted copies','读取目录':'Open folder','创建加密快照':'Save snapshot',
+ '核验快照':'Verify snapshot','解密另存':'Decrypt to new folder','本地、移动硬盘和已映射 NAS':'Local, removable and mapped drives',
  '相册备份':'Backup','菜单':'Menu','设备与备份':'Device & backup','本地资料库':'Library','管理':'Manage',
  '备份概览':'Overview','手机管理':'Devices','照片浏览':'Gallery','统计中心':'Statistics','备份记录':'History',
  '查找与恢复':'Find & restore','备份工具':'Tools','设置中心':'Settings','使用帮助':'Help','手机已连接':'Connected',

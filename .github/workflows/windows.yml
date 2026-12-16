@@ -22,11 +22,19 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.13'
-      - run: python -m pip install Pillow==13.0.0 pyinstaller==6.22.3
+      - run: python -m pip install Pillow==13.0.0 pyinstaller==6.22.3 cryptography==51.0.1
       - run: python -X utf8 -B -m unittest -q
       - run: node --check web/app.js
       - run: node --check web/language.js
       - run: python -X utf8 -B build_release.py
+      - name: Smoke test installed build
+        run: |
+          $setup=(Get-ChildItem dist/*-setup.exe).FullName
+          $dest=Join-Path $env:RUNNER_TEMP 'BackupTest'
+          $result=Start-Process -FilePath $setup -ArgumentList @('/VERYSILENT','/NORESTART','/SUPPRESSMSGBOXES',('/DIR="'+$dest+'"')) -WindowStyle Hidden -PassThru -Wait
+          if ($result.ExitCode) { throw 'install' }
+          $result=Start-Process -FilePath "$dest\Backup.exe" -ArgumentList '--self-test' -WindowStyle Hidden -PassThru -Wait
+          if ($result.ExitCode) { throw 'installed self-test' }
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64
