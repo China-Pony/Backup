@@ -1,4 +1,5 @@
 """Build release artifacts from a clean Windows checkout."""
+import argparse
 from importlib import metadata
 import hashlib
 import os
@@ -18,7 +19,7 @@ def run(*args):
     subprocess.run(args,check=True,timeout=480,cwd=ROOT)
 
 
-def build(output):
+def build(output, *, portable_only=False):
     compiler=shutil.which('iscc') or Path(os.environ['ProgramFiles(x86)'])/'Inno Setup 6/ISCC.exe'
     tag='v'+VERSION
     output.mkdir(parents=True,exist_ok=True)
@@ -43,18 +44,24 @@ def build(output):
                 if p.is_file():
                     rel=p.relative_to(root/'dist')
                     assert not {'.local','.git','platform-tools','__pycache__'}.intersection(rel.parts)
-                    assert p.suffix not in ('.log','.db','.sqlite')
+                    assert p.suffix not in ('.log','.db','.sqlite','.sqlite3')
                     archive.write(p,rel)
         with zipfile.ZipFile(out) as archive:
             assert archive.testzip() is None
             archive.extractall(root/'test')
         run(root/'test/Backup/Backup.exe','--self-test')
-        run(compiler,'/Qp','/DReleaseVersion='+VERSION,'/DBundle='+str(folder),
-            '/DOutput='+str(output),ROOT/'installer.iss')
-        setup=output/(out.stem+'-setup.exe')
+        artifacts=[out]
+        if not portable_only:
+            run(compiler,'/Qp','/DReleaseVersion='+VERSION,'/DBundle='+str(folder),
+                '/DOutput='+str(output),ROOT/'installer.iss')
+            artifacts.append(output/(out.stem+'-setup.exe'))
         (output/'SHA256SUMS.txt').write_text(''.join(
-            hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n' for p in (out,setup)),encoding='ascii')
+            hashlib.sha256(p.read_bytes()).hexdigest()+'  '+p.name+'\n' for p in artifacts),encoding='ascii')
 
 
 if __name__=='__main__':
-    build(Path(sys.argv[1] if len(sys.argv)>1 else 'dist').resolve())
+    parser=argparse.ArgumentParser()
+    parser.add_argument('output', type=Path, nargs='?', default=Path('dist'))
+    parser.add_argument('--portable-only', action='store_true', help='Build and self-test just the portable ZIP')
+    args=parser.parse_args()
+    build(args.output.resolve(), portable_only=args.portable_only)

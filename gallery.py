@@ -44,7 +44,8 @@ def capture(path):
 
 def scan(cache, dates=False, videos=False, similar=False):
     b.check(not (dates or similar) or Image, '读取拍摄时间需要 Pillow。')
-    files = fs.load()['files']
+    state = fs.load()
+    files = state['files']
     entries, items = [], []
     try:
         saved = json.loads(cache.read_text(encoding='utf8'))
@@ -116,6 +117,7 @@ def scan(cache, dates=False, videos=False, similar=False):
         tmp.write_text(json.dumps({entries[i][2]:v for i,v in signatures.items()}),encoding='utf8')
         os.replace(tmp,fingerprints)
     return dict(id=secrets.token_hex(12), items=items, entries=entries, decoder=bool(Image),
+                _device=state['device'], _revision=state['revision'],
                 kinds=kinds,origins=origins,groups=groups,analyzed=similar,skipped=skipped)
 
 
@@ -133,6 +135,23 @@ def render(path, large):
                 return dict(data=base64.b64encode(out.getvalue()).decode('ascii'))
         except Exception as exc:
             raise ValueError('此照片暂不支持预览或内容异常。') from exc
+
+def detail_image(path):
+    """Load native pixels on demand. Encode less common formats for the browser."""
+    with decoders:
+        b.check(Image is not None, '本机缺少 Pillow，无法放大预览。')
+        try:
+            with path.open('rb') as stream, Image.open(stream) as im:
+                b.check(im.width * im.height <= 85000000, '照片尺寸过大。')
+                if im.format in ('JPEG', 'PNG', 'WEBP') and os.fstat(stream.fileno()).st_size <= 96*1024**2:
+                    stream.seek(0)
+                    return stream.read(), Image.MIME[im.format]
+                out = io.BytesIO()
+                ImageOps.exif_transpose(im).convert('RGB').save(out, 'JPEG', quality=95)
+                return out.getvalue(), 'image/jpeg'
+        except Exception as exc:
+            raise ValueError('无法读取高清预览，请检查原件格式和尺寸。') from exc
+
 
 def signature(path):
     with decoders, Image.open(path) as im:

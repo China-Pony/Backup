@@ -132,6 +132,7 @@ async function call(op, data = {}) {
     headers: { 'Content-Type': 'application/json', 'X-Session': session },
     body: JSON.stringify({ op, locationId: state?.locationId, ...data }),
   })
+  if(r.ok&&op==='detailImage') return r.blob()
   const body = await r.json()
   if (!r.ok) throw Error(body.error || '会话已过期，请重新双击启动备份助手。')
   return body
@@ -197,6 +198,9 @@ async function update(op = 'state', data = {}) {
   if (state?.space && state.space!==next.space && reportData?.id===state.space && $('dialog').open && $('#detailRows')) close()
   if (state?.album && state.album!==next.album) {
     album=null
+    resetPicked()
+    collectionId=addingId=''
+    if($('#collectionEdit,#collectionExport')||($('#pcPicker')&&comparing==='collection')) close()
     photoQ=photoMonth=photoFilter=''
     photoStart=0
     if ($('#largePhoto')) close()
@@ -207,10 +211,17 @@ async function update(op = 'state', data = {}) {
     checkedRelease=true
     checkRelease(false).catch(()=>{})
   }
-  if (view==='gallery' && state.album && state.album!==album?.id && !state.busy) {
+  if (view==='gallery' && state.album && (state.album!==album?.id||state.collectionVersion!==album?.collectionVersion) && !state.busy) {
     const report=await call('report',{kind:'album',id:state.album})
     if (stamp!==serial) return
+    if(album?.id===report.id&&album.collectionVersion!==report.collectionVersion){
+      resetPicked()
+      if($('#largePhoto')) close()
+      if($('#collectionEdit,#collectionExport')||($('#pcPicker')&&comparing==='collection')) close()
+    }
     album=report
+    if(!currentCollection()) collectionId=''
+    if(!addingTo()) addingId=''
     revision=''
   }
   if (state.stats && state.stats!==dashboard?.id && !state.busy && view==='stats') {
@@ -334,7 +345,7 @@ function paint() {
          .join('')
      : ''
  }</div>
- ${['recoverVersions','restore','vaultRestore'].includes(j.kind) && j.status === 'success' ? button('openRestore', '打开目录', 'link') : ''}${button('dismiss','','circle','close','aria-label="关闭任务消息"')}</div>`
+ ${['recoverVersions','restore','vaultRestore','exportAlbum'].includes(j.kind) && j.status === 'success' ? button(j.kind==='exportAlbum'?'exported':'openRestore', '打开目录', 'link') : ''}${button('dismiss','','circle','close','aria-label="关闭任务消息"')}</div>`
       : '')
   if (noticeMarkup!==notices) {
     $('#notice').innerHTML=notices
@@ -344,7 +355,7 @@ function paint() {
     const pct = Math.min(100, Math.floor((j.done / Math.max(1, j.size)) * 100))
     const focusedStop=document.activeElement?.dataset.act==='stop'
     const transferring=['backup','auto'].includes(j.kind)
-    const waiting=['verify','migrate','compare','audit','versions','recoverVersions','restore','purge'].includes(j.kind)?'正在处理本地文件':'请保持手机连接'
+    const waiting=['verify','migrate','compare','audit','versions','recoverVersions','restore','purge','album','exportAlbum'].includes(j.kind)?'正在处理本地文件':'请保持手机连接'
     $('#activity').innerHTML =
       `<div class="panel"><div class="between"><h2>${esc(j.label)}</h2>${button('stop', j.kind === 'backup' ? '暂停备份' : '停止任务', 'danger', '', j.stopping ? 'disabled' : '')}</div>
    <progress aria-label="本阶段进度" max="100" ${j.size ? 'value="' + pct + '"' : ''}></progress><div class="between sub">
@@ -586,7 +597,7 @@ function libraryTools() {
   </section>`
 }
 let photoFilter='',groupByPhoto=new Map()
-let album, photoRows=[], photoStart=0, photoQ='', photoMonth='', photoOrder='new', photoIndex=0
+let album, photoRows=[], previewRows=[], photoStart=0, photoQ='', photoMonth='', photoOrder='new', photoIndex=0
 function galleryPage() {
   const head=`<section class="panel"><div class="headline"><h2>本地相册</h2><div class="actions">
     ${button('reloadAlbum','刷新','secondary','refresh',disabled())}
@@ -595,9 +606,11 @@ function galleryPage() {
     ${button('open','打开目录','link','folder',state.storage?.exists?'':'disabled')}</div></div>`
   if (state.busy || !state.album || state.album!==album?.id)
     return head+`<p>${state.busy?'任务结束后可浏览。':'刷新后浏览当前备份中的照片。'}</p></section>`
-  if (!album.items.length) return head+empty('还没有已备份的照片','选择含目录式备份的文件夹，或先完成一次备份。')+'</section>'
+  const shelf=collectionShelf()
+  if (!album.items.length) return head+shelf+empty('还没有已备份的照片','选择含目录式备份的文件夹，或先完成一次备份。')+'</section>'
   const counts=new Map()
-  for(const r of album.items){
+  for(const i of collectionRows()){
+    const r=album.items[i]
     const m=r[2].slice(0,7)
     if(m) counts.set(m,(counts.get(m)||0)+1)
   }
@@ -613,6 +626,7 @@ function galleryPage() {
   return head+`<p class="sub">${num(album.items.length-videoCount)} 张照片 · ${num(videoCount)} 个视频 · ${num(album.items.filter(r=>r[3]).length)} 张有拍摄时间，其余按修改时间显示。首次读取拍摄时间可能较久。</p>
     ${!album.decoder?'<p class="alert error">当前 Python 缺少 Pillow，无法生成预览。</p>':''}
     ${album.analyzed?`<div class="alert">找到 ${num(album.groups.length)} 组相似照片，跳过 ${num(album.skipped)} 张无法解析的照片。分组仅供人工比对。${button('showSimilar','查看分组','link')}</div>`:''}
+    ${shelf}
     <div class="timeline" aria-label="按月浏览">${months.map((m,i)=>`<button class="secondary" aria-pressed="${photoMonth===m}" data-act="timeline" data-i="${i}">${esc(m)} <small>${num(counts.get(m))}</small></button>`).join('')}</div>
     <div class="searchbar space">
     ${selectList('photoFilter','智能相册',filters,photoFilter)}
@@ -630,18 +644,24 @@ function drawPhotos() {
   const matches=i=>!photoFilter||photoFilter===album.origins[i]||
     (photoFilter==='photos'&&album.kinds[i]==='照片')||(photoFilter==='videos'&&album.kinds[i]==='视频')||
     (photoFilter==='large'&&album.items[i][1]>100000000)||(photoFilter==='similar'&&groupByPhoto.has(i))
-  photoRows=album.items.map((r,i)=>i).filter(i=>matches(i)&&album.items[i][0].toLowerCase().includes(q) && album.items[i][2].startsWith(photoMonth))
+  photoRows=collectionRows().filter(i=>matches(i)&&album.items[i][0].toLowerCase().includes(q) && album.items[i][2].startsWith(photoMonth))
   photoRows.sort((a,b)=>photoOrder==='big'?album.items[b][1]-album.items[a][1]:
     album.items[a][2].localeCompare(album.items[b][2])*(photoOrder==='old'?1:-1))
   if(photoFilter==='similar') photoRows.sort((a,b)=>groupByPhoto.get(a)-groupByPhoto.get(b))
   if (photoStart>=photoRows.length) photoStart=0
   const page=photoRows.slice(photoStart,photoStart+30)
-  $('#photos').innerHTML=`<p class="sub">匹配 ${num(photoRows.length)} 项</p>${photoRows.length?'':empty('没有匹配的照片','尝试更换月份或清空搜索条件。')}<div class="photo-grid">`+
+  const canPick=album.canCollect&&!album.collectionError
+  const emptyResult=addingTo()?.rows.length===album.items.length
+    ?empty('已全部加入','当前备份中的照片和视频已全部在这个相册里。')
+    :empty('没有匹配的照片','尝试更换月份或清空搜索条件。')
+  $('#photos').innerHTML=`${canPick?'<div class="between" id="selectionBar"></div>':''}${photoRows.length||currentCollection()?.rows.length===0?'':emptyResult}<div class="photo-grid">`+
     page.map((i,k)=>{
       const [name,n,stamp]=album.items[i]
-      return `<button data-act="photo" data-i="${photoStart+k}" title="${esc(name)}"><span class="photo-box" data-index="${i}">加载中</span>
-        <b>${photoFilter==='similar'?'第 '+groupByPhoto.get(i)+' 组 · ':''}${esc(name.split('/').pop())}</b><small>${esc(stamp.slice(0,10))} · ${size(n)}</small></button>`
+      return `<div class="photo-tile">${canPick?`<label class="photo-select"><input type="checkbox" data-pick="${i}" aria-label="勾选 ${esc(name)}" ${picked.has(i)?'checked':''}></label>`:''}
+        <button data-act="photo" data-i="${photoStart+k}" title="${esc(name)}"><span class="photo-box" data-index="${i}">加载中</span>
+        <b>${photoFilter==='similar'?'第 '+groupByPhoto.get(i)+' 组 · ':''}${esc(name.split('/').pop())}</b><small>${esc(stamp.slice(0,10))} · ${size(n)}</small></button></div>`
     }).join('')+'</div>'+paging(photoStart,photoRows.length,30).replace('data-act="prev"','data-act="photoPrev"').replace('data-act="next"','data-act="photoNext"')
+  selectionBar()
   const queue=[...document.querySelectorAll('.photo-box')]
   async function load() {
     while(queue.length && queue[0].isConnected) {
@@ -673,19 +693,31 @@ async function fillPhoto(box,index,large) {
     img.alt=album.items[index][0]
     img.onload=img.onerror=()=>URL.revokeObjectURL(url)
     img.src=url
+    await img.decode()
+    if(!box.isConnected) return
     box.replaceChildren(img)
+    if(large) enableZoom(box,index,img)
   } catch(e) { box.textContent=large?e.message:'无法预览' }
 }
 function lightbox(index) {
-  if (index<0 || index>=photoRows.length || state.album!==album?.id) return
+  if (index<0 || index>=previewRows.length || state.album!==album?.id) return
   photoIndex=index
-  const i=photoRows[index], [name,n,stamp,taken]=album.items[i]
+  const i=previewRows[index], [name,n,stamp,taken]=album.items[i]
   const video=album.kinds[i]==='视频'
-  showDialog(video?'视频预览':'照片预览',`<div id="largePhoto">正在读取…</div><p class="photo-path">${esc(name)}</p>
+  showDialog(video?'视频预览':'照片预览',`<div id="largePhoto" class="${video?'':'zoom-stage'}">正在读取…</div>
+   <div class="between photo-controls">${button('backPhoto','上一张','secondary','',index?'':'disabled')}
+   <small>${index+1} / ${previewRows.length}</small>
+   ${button('forwardPhoto','下一张','secondary','',index+1<previewRows.length?'':'disabled')}
+   ${album.canCollect&&!album.collectionError?button('pickLarge','勾选此项','secondary','',`data-i="${i}"`) :''}</div>
+   ${video?'':`<div class="actions zoom-tools"><button class="secondary" id="zoomOut" aria-label="缩小" disabled>−</button>
+     <small id="zoomLevel"></small><button class="secondary" id="zoomIn" aria-label="放大" disabled>＋</button>
+     <button class="link" id="zoomNative" disabled>100%</button><button class="link" id="zoomFit" disabled>适应窗口</button>
+     <small>滚轮或双击缩放，拖动查看细节</small></div>`}
+   <p class="photo-path">${esc(name)}</p>
    <p class="sub">${taken?'拍摄':'修改'}时间 ${esc(stamp)} · ${size(n)}</p>
    ${video?'':'<details id="exif"><summary>EXIF 与图片信息</summary><div>读取中…</div></details>'}
-   <div class="between">${button('backPhoto','上一张','secondary','',index?'':'disabled')}
-   <small>${index+1} / ${photoRows.length}</small>${button('forwardPhoto','下一张','secondary','',index+1<photoRows.length?'':'disabled')}</div>`)
+   `)
+  selectionBar()
   fillPhoto($('#largePhoto'),i,true)
   const detail=$('#exif div')
   if(detail) call('exif',{id:album.id,index:i}).then(r=>{
@@ -805,7 +837,7 @@ function preferences() {
     <p>备份完成、USB 中断、任务失败或检测到磁盘风险时提醒。Windows 通知设置可能影响显示。开启并保存后会发送测试通知。</p>
     <div class="actions">${button('close','取消')}${button('savePrefs','保存设置','primary')}</div>`)
 }
-const taskNames={vaultSave:'加密快照',vaultCheck:'加密核验',vaultRestore:'解密另存',ruleTest:'规则预览',rescue:'恢复核验',applyRescue:'灾难恢复',backup:'手动备份',auto:'自动备份',scan:'扫描',space:'空间检查',stats:'统计',album:'相册',power:'关机',alert:'通知',health:'硬盘健康',refresh:'刷新',test:'测速',repair:'修复',audit:'完整性检查',verify:'校验',restore:'恢复',migrate:'复制迁移',compare:'比较',duplicates:'重复检查',omissions:'遗漏检查',versions:'历史版本',purge:'清理回收区',recoverVersions:'恢复版本',install:'安装工具'}
+const taskNames={exportAlbum:'导出相册',vaultSave:'加密快照',vaultCheck:'加密核验',vaultRestore:'解密另存',ruleTest:'规则预览',rescue:'恢复核验',applyRescue:'灾难恢复',backup:'手动备份',auto:'自动备份',scan:'扫描',space:'空间检查',stats:'统计',album:'相册',power:'关机',alert:'通知',health:'硬盘健康',refresh:'刷新',test:'测速',repair:'修复',audit:'完整性检查',verify:'校验',restore:'恢复',migrate:'复制迁移',compare:'比较',duplicates:'重复检查',omissions:'遗漏检查',versions:'历史版本',purge:'清理回收区',recoverVersions:'恢复版本',install:'安装工具'}
 async function taskHistory() {
   reportData=await call('tasks')
   const labels={success:'完成',error:'失败',stopped:'已取消',warning:'警告',info:'提示'}
@@ -1096,17 +1128,18 @@ async function openDestination(copy=false) {
   comparing=copy
   pcDrives = []
   pcFolder = null
-  showDialog(copy==='space'?'选择第二份备份':copy?'选择副本或迁移目标':'选择电脑备份位置', `<div id="pcPicker">
-    ${copy==='space'?'<p>选择另一块物理硬盘上包含「当前备份」和索引的文件夹。只读取，不切换位置。</p>':copy?`<p class="sub">源位置 · ${esc(state.destination)}。请选择独立的目标文件夹。</p>`:''}
+  showDialog(copy==='collection'?'选择相册导出位置':copy==='space'?'选择第二份备份':copy?'选择副本或迁移目标':'选择电脑备份位置', `<div id="pcPicker">
+    ${copy==='collection'?`<p class="sub">选择父文件夹，导出时会新建「${esc(currentCollection().title)}」文件夹。</p>
+      <label class="label"><input id="collectionTree" type="checkbox">保留手机目录结构</label>`:copy==='space'?'<p>选择另一块物理硬盘上包含「当前备份」和索引的文件夹。只读取，不切换位置。</p>':copy?`<p class="sub">源位置 · ${esc(state.destination)}。请选择独立的目标文件夹。</p>`:''}
     <div class="between"><b>本地、移动硬盘和已映射 NAS</b>${button('driveRefresh', '刷新磁盘', 'link', 'refresh')}</div>
     <div id="drives">正在检测磁盘…</div>
     <div class="searchbar"><button class="circle" data-act="pcUp" disabled aria-label="上一级文件夹">${icon('back')}</button>
       <input id="pcPath" aria-label="备份文件夹完整路径" autocomplete="off" spellcheck="false" placeholder="输入或粘贴完整路径">
       ${button('pcGo', '查看', 'secondary')}</div>
     <div id="pcContents"></div>
-    <div class="actions">${button('close', '取消')}${button('pcSave', copy==='space'?'核对两块硬盘':copy?'比较两处备份':'使用此位置', 'primary', 'check', 'disabled')}</div>
+    <div class="actions">${button('close', '取消')}${button('pcSave', copy==='collection'?'预览导出':copy==='space'?'核对两块硬盘':copy?'比较两处备份':'使用此位置', 'primary', 'check', 'disabled')}</div>
   </div>`)
-  $('#pcPath').value = state.destination
+  $('#pcPath').value = copy==='collection' ? state.destination.replace(/([\\/])[^\\/]+[\\/]?$/,'$1') : state.destination
   await refreshDrives()
 }
 async function refreshDrives() {
@@ -1164,14 +1197,15 @@ async function pcBrowse(path) {
       `<div class="folderRow"><button data-act="pcChild" data-i="${i}">${icon('folder')}<span class="grow">${esc(name)}</span>${icon('more')}</button></div>`).join('') ||
       '<p class="sub">没有可浏览的子文件夹</p>'}</div>
     ${info.notice ? `<p class="alert error">${esc(info.notice)}</p>` : ''}
-    ${info.error ? `<p class="alert error">${esc(info.error)}</p>` : `<section class="pc-summary">
+    ${comparing==='collection'?`<section class="pc-summary"><b>${esc(info.path)}</b><p>${diskFree(info)} 可用</p></section>`:info.error ? `<p class="alert error">${esc(info.error)}</p>` : `<section class="pc-summary">
       <strong>${summary}</strong><p class="sub">${esc(info.drive)} 可用 ${diskFree(info)}</p>
       <p class="sub">原图将保存到 ${esc(pcJoin(info.path, '当前备份'))}</p>
     </section>`}
-    <p class="sub">${comparing==='space'?'需选择已建立原图索引的备份目录。':comparing?'比较不会写入文件。若上次迁移中断，请选择同一目标重新比较。':'回收区与当前备份同级。切换位置不会搬移原有文件，备份前请重新扫描手机。'}</p>`
+    <p class="sub">${comparing==='collection'?'请在备份库外选择位置。已有文件夹会保留，新文件夹自动加序号。':comparing==='space'?'需选择已建立原图索引的备份目录。':comparing?'比较不会写入文件。若上次迁移中断，请选择同一目标重新比较。':'回收区与当前备份同级。切换位置不会搬移原有文件，备份前请重新扫描手机。'}</p>`
 }
 async function saveDestination() {
   if (!pcFolder || (!comparing && pcFolder.error) || $('#pcPath').value !== pcFolder.path) return
+  if (comparing==='collection') return previewCollection()
   if (comparing) {
     close()
     if (comparing==='space') return runReport('space',spacePanel,{days:spaceDays,path:pcFolder.path,volume:pcFolder.volume})
@@ -1399,13 +1433,41 @@ async function handle(act, i) {
       drawPhotos()
       return highlightMonth()
     }
+    case 'collectionTab': return switchCollection(album.collections[i]?.id||'')
+    case 'collectMore': return switchCollection('',collectionId)
+    case 'cancelAdd': return switchCollection(addingId)
+    case 'acceptAdd': return saveCollection(null,true)
+    case 'newCollection': return chooseCollection('create')
+    case 'renameCollection': return chooseCollection('rename')
+    case 'deleteCollection': return chooseCollection('delete')
+    case 'addCollection': return chooseCollection('add')
+    case 'removeMembers': return chooseCollection('remove')
+    case 'saveCollection': return saveCollection()
+    case 'missingMembers': return missingMembers()
+    case 'forgetMember': return saveCollection(i)
+    case 'exportCollection': return openDestination('collection')
+    case 'confirmExport':
+      close()
+      return start('exportAlbum',{plan:exportPreview.id})
+    case 'pickLarge': {
+      if(state.album!==album?.id||previewRows[photoIndex]!==i) return
+      setPicked(i,!picked.has(i))
+      return selectionBar()
+    }
+    case 'pickNone': resetPicked();return selectionBar()
+    case 'pickPage': case 'pickAll':
+      for(const row of act==='pickAll'?photoRows:photoRows.slice(photoStart,photoStart+30)) setPicked(row,true)
+      return selectionBar()
     case 'reloadAlbum': return start('album',{videos:true})
     case 'readDates': return start('album',{dates:true,videos:true})
     case 'photoPrev': case 'photoNext':
       photoStart+=act==='photoPrev'?-30:30
       drawPhotos()
       return window.scrollTo(0,0)
-    case 'photo': return lightbox(i)
+    case 'photo':
+      // A debounced search can redraw the grid while the viewer is open.
+      previewRows=photoRows
+      return lightbox(i)
     case 'backPhoto': return lightbox(photoIndex-1)
     case 'forwardPhoto': return lightbox(photoIndex+1)
     case 'prefs': return preferences()
@@ -1622,6 +1684,7 @@ async function handle(act, i) {
     case 'program':
     case 'open':
     case 'current':
+    case 'exported':
     case 'openRestore':
       return call('open', { target: { open: 'backup', openRestore: 'restored' }[act] || act })
     case 'changeDrive':
@@ -1695,6 +1758,11 @@ document.addEventListener('input', (e) => {
   }
 })
 document.addEventListener('keydown', (e) => {
+  if (e.key==='Enter'&&!e.isComposing&&e.target.id==='collectionName'){
+    e.preventDefault()
+    saveCollection().catch(err=>toast(err.message))
+    return
+  }
   if (e.key === 'Enter' && !e.isComposing && ['pcPath', 'pcName'].includes(e.target.id)) {
     e.preventDefault()
     handle(e.target.id === 'pcPath' ? 'pcGo' : 'pcCreate').catch((err) => toast(err.message))
@@ -1716,6 +1784,10 @@ document.addEventListener('click', (e) => {
   if (el.dataset.act) handle(el.dataset.act, Number(el.dataset.i)).catch((e) => toast(e.message))
 })
 document.addEventListener('change', (e) => {
+  if(e.target.dataset.pick!==undefined){
+    setPicked(+e.target.dataset.pick,e.target.checked)
+    return selectionBar()
+  }
   if (['photoMonth','photoOrder','photoFilter'].includes(e.target.id)) {
     photoFilter=$('#photoFilter').value
     photoMonth=$('#photoMonth').value
@@ -1743,6 +1815,7 @@ document.addEventListener('change', (e) => {
   if (e.target.id === 'allFiles') allFiles = e.target.checked
 })
 $('dialog').addEventListener('close', () => {
+  previewRows=[]
   if (imageUrl) URL.revokeObjectURL(imageUrl)
   pcRequest++
   browsing++

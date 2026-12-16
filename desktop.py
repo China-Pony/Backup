@@ -17,6 +17,7 @@ import destinations
 import health
 import insights
 import gallery
+import virtual_albums as albums
 import task_tools
 import maintenance
 import migration
@@ -187,6 +188,8 @@ class Controller:
         self.power = task_tools.Countdown()
         self.armed = False
         self.reports = {}
+        self.album_db = self.settings.with_name('albums.sqlite3')
+        self.album_plan = self.exported = None
         self.last_health = 0
         self.health_lock = threading.Lock()
         self.reload_catalog = False
@@ -275,6 +278,7 @@ class Controller:
         self.update(**(options or {}))
         self.auto_device = None
         self.reports.clear()
+        self.album_plan=self.exported=None
         self.last_health = 0
         self.update(automatic=False,autoNote='',album=None,stats=None,space=None,audit=None, omissions=None, duplicates=None, health=None,
                     transfer=None, versions=None)
@@ -370,6 +374,7 @@ class Controller:
                 self.records = []
                 self.preview = self.restored = None
                 self.reports.clear()
+                self.album_plan=self.exported=None
                 self.last_health = 0
                 self.update(album=None,stats=None,space=None,audit=None, omissions=None, duplicates=None, health=None, transfer=None, versions=None)
                 self.update(packs=[], resumeHint=False, legacy=False, preview=None,
@@ -571,7 +576,7 @@ class Controller:
         kind = params.get('kind')
         b.check(kind in ('refresh','scan','backup','verify','restore','test','install',
                          'audit','repair','omissions','duplicates','auto','compare','migrate',
-                         'versions','recoverVersions','purge','stats','space','album','rescue','applyRescue','ruleTest','vaultSave','vaultRestore','vaultCheck'), '无效任务。')
+                         'versions','recoverVersions','purge','stats','space','album','exportAlbum','rescue','applyRescue','ruleTest','vaultSave','vaultRestore','vaultCheck'), '无效任务。')
         with self.lock:
             b.check(not self.exiting and not self.busy, '请等待当前任务结束。')
             self.check_location(params)
@@ -580,6 +585,7 @@ class Controller:
                 r=self.reports.get('rescue')
                 b.check(r and r['id']==params.get('report') and r['count'],'请重新核验恢复清单。')
                 self.reports.clear()
+                self.album_plan=None
                 self.preview=None
                 self.update(preview=None,album=None,versions=None,transfer=None,audit=None,rescue=None)
                 self.invalidate_insights()
@@ -620,6 +626,7 @@ class Controller:
                 self.invalidate_insights()
             if kind in ('backup','auto','repair','migrate','refresh','album'):
                 self.reports.pop('album',None)
+                self.album_plan=None
                 self.update(album=None)
             self.armed=kind=='backup' and params.get('shutdown') is True
             self.next_chunk=0
@@ -814,11 +821,28 @@ class Controller:
                 self.update(recovered=str(folder))
                 return f'已另存到 {folder}。'
             return '已按核验清单完成恢复，请全面检查备份。'
+        if kind=='exportAlbum':
+            report, plan = self.reports.get('album'), self.album_plan
+            b.check(plan and plan['id']==params.get('plan') and report and plan['album']==report['id'],
+                    '导出预览已过期，请重新选择相册和目标位置。')
+            folder=albums.export(self.album_db,report,plan)
+            with self.lock:
+                self.exported=(folder,plan['volume'])
+                self.album_plan=None
+            return f"已导出并校验 {plan['count']} 个原件，保存到 {folder}"
         if kind=='album':
             volume=destinations.check(b.ROOT,self.volume)
             report=gallery.scan(self.settings.with_name('photo-dates.json'),params.get('dates') is True,
                                 params.get('videos') is True,params.get('similar') is True)
             destinations.check(b.ROOT,volume)
+            try:
+                albums.initialize(self.album_db,report,volume)
+            except ValueError as exc:
+                report['collectionError']=str(exc)
+            destinations.check(b.ROOT,volume)
+            report['collectionVersion']=albums.token()
+            report['canCollect']=bool(report['_device'])
+            self.update(collectionVersion=report['collectionVersion'])
             self.save_report('album',report)
             return f"相册已更新，共 {len(report['items'])} 项媒体。"
         if kind in ('stats','space'):
@@ -1105,6 +1129,22 @@ class Controller:
 
     def api(self, data):
         op = data.get('op')
+        if op=='collection':
+            with self.lock:
+                self.check_location(data)
+                b.check(not self.busy and not self.power.pending and not self.exiting,'请先结束当前任务。')
+                report=self.reports.get('album')
+                b.check(report and report['id']==data.get('id') and not report.get('collectionError'),
+                        '请先刷新本地相册。')
+                destinations.check(b.ROOT,report['_volume'])
+                if data.get('action')=='preview':
+                    self.album_plan=albums.plan(self.album_db,report,data)
+                    return {k:v for k,v in self.album_plan.items() if not k.startswith('_')}
+                result=albums.edit(self.album_db,report,data)
+                self.album_plan=None
+                result['version']=report['collectionVersion']=albums.token()
+                self.update(collectionVersion=result['version'])
+                return result
         if op=='vaultList':
             with self.lock:
                 self.check_location(data)
@@ -1161,7 +1201,7 @@ class Controller:
                 self.check_location(data)
                 b.check(not self.busy,'请等待当前任务结束。')
                 return dict(rows=disaster.history(disaster.root_of(data['root'])))
-        if op in ('tasks','preferences','cancelPower','photo','exif','video'):
+        if op in ('tasks','preferences','cancelPower','photo','exif','video','detailImage'):
             with self.lock:
                 self.check_location(data)
                 if op=='tasks':
@@ -1193,6 +1233,8 @@ class Controller:
                     b.check(report['kinds'][index]=='视频','请选择视频。')
                     return dict(size=entry[1])
                 b.check(report['kinds'][index]=='照片','请选择照片。')
+            if op=='detailImage':
+                return gallery.detail_image(path)
             if op=='exif':
                 return gallery.details(path)
             return gallery.render(path,data.get('large') is True)
@@ -1238,7 +1280,7 @@ class Controller:
                 report = self.reports.get(data.get('kind'))
                 b.check(report and report['id']==data.get('id'), '请重新检查。')
                 if data['kind']=='album':
-                    return {k:v for k,v in report.items() if k!='entries'}
+                    return {k:v for k,v in report.items() if k!='entries' and not k.startswith('_')}
                 if data['kind']=='transfer':
                     return dict(report,items=[r[:3] for r in report['items']])
                 return report
@@ -1331,6 +1373,9 @@ class Controller:
                     destinations.check(b.ROOT, self.volume)
                 path = {'backup': b.ROOT, 'current': b.ROOT/files.LIVE, 'bin': b.ROOT/files.BIN,
                         'program': b.HERE, 'restored': self.restored}.get(target)
+                if target=='exported' and self.exported:
+                    path,volume=self.exported
+                    destinations.check(path,volume)
                 b.check(path and path.is_dir(), '目录还不存在，首次备份时会自动创建。')
                 os.startfile(str(path))
         else:

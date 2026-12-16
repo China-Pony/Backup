@@ -399,3 +399,44 @@ dialog input,dialog select {max-width:100%;min-width:0}
 .timeline {display:flex;gap:8px;overflow-x:auto;padding:5px 2px 12px}
 .timeline button {white-space:nowrap;flex:none;font-weight:600}
 .timeline button[aria-pressed=true] {background:var(--tint);color:var(--blue);border-color:var(--blue)}
+
+
+/* Personal albums and the image inspector */
+.shelf {margin:18px 0 12px;padding:14px 16px;border:1px solid var(--line);background:var(--soft);border-radius:14px}
+.shelf .headline {margin-bottom:0}
+.shelf .album-name {max-width:100%}
+.album-tabs {display:flex;overflow:auto;gap:8px;margin:6px -4px;padding:4px;scrollbar-width:thin}
+.album-tabs button {flex:none;white-space:nowrap;max-width:85%;border-radius:20px}
+.album-tabs button .album-name {max-width:16em;overflow:hidden;text-overflow:ellipsis}
+.album-tabs button[aria-pressed=true],.album-tabs button[aria-pressed=true]:hover {background:var(--blue);border-color:var(--blue);color:white}
+.album-tabs button[aria-pressed=true] small {color:inherit}
+.shelf>.between {border-top:1px solid var(--line);padding-top:10px;margin-top:10px}
+.shelf>.between>.actions {gap:15px}
+#collectionName,#collectionChoice {width:100%}
+#selectionBar {position:sticky;top:6px;z-index:2;padding:8px 12px;margin:12px 0 16px;border:1px solid var(--line);border-radius:12px;background:var(--soft);box-shadow:var(--shadow)}
+#selectionBar .actions {gap:14px}
+.photo-tile {min-width:0;position:relative}
+.photo-tile button {width:100%;overflow:hidden;padding-bottom:2px}
+.photo-select {position:absolute;top:7px;right:7px;display:grid;place-items:center;width:28px;height:28px;background:#ffffffec;box-shadow:0 1px 6px #07173240;border-radius:9px;cursor:pointer;z-index:1}
+.photo-select input[type=checkbox] {margin:0;width:19px;height:19px}
+.photo-tile:has(:checked) .photo-box {border:3px solid var(--blue)}
+.photo-tile:has(:checked) b {color:var(--blue)}
+.photo-tile:has(:checked) .photo-select {background:var(--tint)}
+#largePhoto.zoom-stage {height:clamp(180px,53dvh,850px);position:relative;cursor:zoom-in;user-select:none}
+#largePhoto.zoom-stage.enlarged {cursor:grab;touch-action:none}
+#largePhoto.zoom-stage.enlarged:active {cursor:grabbing}
+#largePhoto.zoom-stage img {position:absolute;left:50%;top:50%;max-height:none;max-width:none;pointer-events:none}
+#dialogBody>.actions.zoom-tools {position:static;box-shadow:none;background:transparent;padding:0;border:none;margin-bottom:0}
+.zoom-tools {margin-top:12px;gap:12px}
+.zoom-tools button.secondary {padding:0;width:35px;min-height:32px}
+#zoomLevel {min-width:44px;text-align:center}
+.photo-controls {justify-content:flex-start}
+.photo-controls [data-act=pickLarge] {margin-left:auto}
+@media(max-width:580px){
+  .shelf {padding:10px}
+  .album-tabs {gap:5px}
+  #selectionBar {position:static}
+  #selectionBar .actions {gap:8px}
+  .photo-controls [data-act=pickLarge] {flex:1 1 100%;margin:0}
+  #largePhoto.zoom-stage {height:40dvh}
+}

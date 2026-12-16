@@ -17,10 +17,11 @@ python.exe -X utf8 -B app.py
 Windows x64 打包使用 Python 3.13、Pillow 13.0.0 和 PyInstaller 6.22.3。在干净的虚拟环境内安装依赖后，从项目根目录运行以下命令。分发时请附带项目及运行依赖的许可证和使用说明。
 
 ```powershell
-python -m pip install Pillow==13.0.0 PyInstaller==6.22.3
-python -m PyInstaller --windowed --onedir --noupx --name Backup --add-data "web:web" app.py
-Start-Process -FilePath .\dist\Backup\Backup.exe -ArgumentList '--self-test' -Wait -PassThru -WindowStyle Hidden
+python -m pip install Pillow==13.0.0 PyInstaller==6.22.3 cryptography==51.0.1
+python -X utf8 -B build_release.py --portable-only
 ```
+
+打包脚本会检查 ZIP 并解压运行自检，覆盖本地网页资源、加密和相册索引。安装 Inno Setup 6 后，去掉 `--portable-only` 可同时构建安装程序。
 
 ## 界面设计和回归测试
 
@@ -30,6 +31,7 @@ Start-Process -FilePath .\dist\Backup\Backup.exe -ArgumentList '--self-test' -Wa
 
 | 位置 | 职责 |
 |---|---|
+| `virtual_albums.py`、`web/collections.js` | [我的相册](docs/virtual-albums.md)的 SQLite 引用、跨页选择、大图放大、导出计划与副本回读 |
 | `gallery.py` | 从目录索引生成离线相册，按需读取 EXIF 和相似特征，按页解码缩略图和大图 |
 | `disaster.py` | 索引快照校验、按时间点另存、索引重建与跨盘修复 |
 | `policies.py` | 排除规则过滤、镜像保护与可移植策略校验 |

@@ -16,6 +16,7 @@ import backup
 HERE = Path(__file__).resolve().parent
 ASSETS = {'/': ('index.html','text/html'), '/app.js': ('app.js','text/javascript'),
           '/style.css': ('style.css','text/css'), '/media.svg': ('media.svg','image/svg+xml'),
+          '/collections.js': ('collections.js','text/javascript'),
           '/language.js': ('language.js','text/javascript'), '/logo.svg': ('logo.svg','image/svg+xml')}
 
 
@@ -121,13 +122,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_bytes(403, b'{}')
         try:
             length = int(self.headers.get('Content-Length', '0'))
-            if not 0 < length <= 65536:
+            if not 0 < length <= 1024 * 1024:
                 raise ValueError('请求长度错误。')
             data = json.loads(self.rfile.read(length))
-            if not isinstance(data, dict):
+            if not isinstance(data, dict) or (length > 65536 and data.get('op') != 'collection'):
                 raise ValueError('请求格式错误。')
             self.server.last_seen = time.monotonic()
             result = self.server.controller.api(data)
+            if data.get('op')=='detailImage':
+                return self.send_bytes(200, *result)
             if data.get('op')=='video':
                 result['url']=video_url(self.server,data['id'],data['index'])
             raw = json.dumps(result, ensure_ascii=False).encode()
@@ -203,6 +206,7 @@ def self_test():
     from PIL import Image
     import tempfile
     import vault
+    import virtual_albums
     import io
     with tempfile.TemporaryDirectory() as d:
         path=Path(d)/'sample'
@@ -211,6 +215,14 @@ def self_test():
             ref=vault.encrypt(key,'sample',io.BytesIO(b'backup'),output)
         if vault.decrypt(key,'sample',path,6)!=ref:
             raise RuntimeError('Vault self-test failed')
+        # Exercise the bundled SQLite runtime with an isolated collection.
+        report = dict(_device='test', _scope='test', _unavailable=set(),
+                      entries=[('test.jpg', 1, '0'*64, 0)])
+        db = Path(d)/'albums.sqlite3'
+        virtual_albums.edit(db, report, dict(action='create', title='Test', selection='AQ=='))
+        with virtual_albums.database(db) as connection:
+            if virtual_albums.read_all(connection, report)[0]['rows'] != [0]:
+                raise RuntimeError('Album index self-test failed')
     Image.init()
     if 'JPEG' not in Image.OPEN:
         raise RuntimeError('JPEG support unavailable')

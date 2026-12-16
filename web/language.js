@@ -1,6 +1,17 @@
 'use strict'
 // Translate UI strings only. File rows, paths, user inputs and report bodies stay verbatim.
 const enLabels={
+ '添加照片和视频':'Add photos and videos','确认加入':'Confirm additions','返回相册':'Back to album',
+ '勾选后点「确认加入」。已在相册中的项目会自动隐藏。':'Select items and confirm. Existing album items are hidden.',
+ '我的相册':'My albums','全部原件':'All originals','新建相册':'New album','创建相册':'Create album',
+ '重命名':'Rename','重命名相册':'Rename album','删除相册':'Delete album','确认删除':'Confirm deletion',
+ '选本页':'Select page','清空选择':'Clear selection','用已选项新建':'Create from selection','加入相册':'Add to album',
+ '从相册移出':'Remove from album','确认移出':'Confirm removal','检查引用':'Review references','移除引用':'Remove reference',
+ '勾选此项':'Select item','已勾选':'Selected','适应窗口':'Fit','滚轮或双击缩放，拖动查看细节':'Scroll or double-click to zoom. Drag to pan.',
+ '导出整个相册':'Export entire album','选择相册导出位置':'Choose export location','预览导出':'Preview export',
+ '保留手机目录结构':'Keep phone folders','确认导出整个相册':'Confirm album export','导出相册':'Export album',
+ '点击缩略图放大查看，勾选角标加入相册。只记录引用，原件保留在备份中。':'Click a thumbnail to inspect. Tick items to organize them by reference. Originals stay in the backup.',
+ '仅修改本机相册索引，备份原件和已导出的文件不受影响。':'Only the local album index changes. Originals and earlier exports stay intact.',
  '永久清理回收区':'Permanently delete selected files','确认永久删除':'Delete permanently',
  '大批量移除，请核实手机目录均可访问。我已核对清单。':'Large removal. I checked that the phone folders are accessible and reviewed the list.',
  '以下原图直接移动或改名，旧路径不再保留，无需移入回收区。':'These files will be moved or renamed directly. Their old paths will no longer exist.',
@@ -89,7 +100,7 @@ function setLanguage(language) {
   function translate(node){
     if(node.nodeType===3){
       const t=node.data.trim()
-      if(!t||!node.parentElement||node.parentElement.closest('pre,textarea,.photo-path,.photo-grid,.folderRow,.path-pair,#detailRows,#libRows,#exif,.entry .grow,option:not([value])')) return
+      if(!t||!node.parentElement||node.parentElement.closest('pre,textarea,.photo-path,.album-name,.photo-grid,.folderRow,.path-pair,#detailRows,#libRows,#exif,.entry .grow,option:not([value])')) return
       const match=enLabels[t]||t
         .replace(/^即将永久删除 (\d+) 个回收区文件，不经过 Windows 回收站。请先核对路径和版本。$/,'Permanently delete $1 selected files? Windows Recycle Bin will be bypassed. Review each path and version.')
         .replace(/^([\d,]+) 个文件将按原目录移入回收区。仅清理已空的目录，手机上的文件不会被删除。$/,'Move $1 files to the backup recycle bin. Only empty folders are removed. Phone files stay intact.')

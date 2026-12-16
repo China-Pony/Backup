@@ -11,6 +11,12 @@ Back up photos, videos and associated files to a Windows folder. Original bytes 
 3. Set up Google Platform Tools, connect one phone over USB, enable USB debugging and approve your computer. Only readable shared storage is available. Download cloud-only originals before scanning.
 4. Select phone folders and a dedicated destination. Scan, review the changes and start the backup. Keep the phone connected until verification finishes. If interrupted, reconnect the same device and scan again.
 
+## Personal albums
+
+Open the gallery with your backup selected. Inspect thumbnails, zoom and pan photos at full resolution or play a video, then select items across pages. Create an album or add to an existing one. Removing items or deleting an album changes only the local references in `.local/albums.sqlite3`. Keep this file when upgrading.
+
+Export the entire album to a new folder outside the backup. Choose a flat folder or keep the original phone paths. Each copy is checked against the original SHA-256. Exports preserve embedded metadata, including location if present. Resolve missing references before exporting. A virtual album does not protect a file from future mirror operations.
+
 ## What happens when files change?
 
 **Keep deleted files** retains copies when originals disappear from your phone. **Mirror** moves extra managed files within the selected scope to a separate recycle bin after confirmation. Both preserve the phone folder layout. Never clear the bin until you have checked your other copies.

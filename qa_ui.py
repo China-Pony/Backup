@@ -44,9 +44,14 @@ def main():
         from PIL import Image
         import io
         sample=io.BytesIO()
-        Image.new('RGB',(160,90),'green').save(sample,'JPEG')
+        exif = Image.Exif()
+        exif[271] = 'UI test device'
+        Image.linear_gradient('L').resize((2800,1800)).convert('RGB').save(sample,'JPEG',exif=exif)
         phone.files['DCIM/Camera/a.jpg']=phone.files['DCIM/Camera/b.jpg']=sample.getvalue()
         phone.files['DCIM/Camera/test.webm']=make_clip()
+        tile=io.BytesIO()
+        Image.new('RGB',(80,60),'#23699b').save(tile,'JPEG')
+        phone.files.update({f'Pictures/分页/{i:02}.jpg':tile.getvalue() for i in range(31)})
         ctrl = phone.install(stack)
         ctrl.state.update(roots=['DCIM', 'Pictures'])
         stack.enter_context(patch.object(health, 'measure', return_value={
@@ -68,8 +73,11 @@ def main():
         thread = threading.Thread(target=server.serve_forever, args=(.05,), daemon=True)
         thread.start()
         try:
+            target=phone.root/'album-export'
             subprocess.run(['node', str(here/'qa_ui.cjs')], check=True, timeout=120,
-                           env=dict(os.environ, TEST_URL=server.url, UI_SCREENSHOTS=str(output)))
+                           env=dict(os.environ, TEST_URL=server.url, UI_SCREENSHOTS=str(output), TEST_EXPORT=str(target)))
+            for name in ('DCIM/Camera/a.jpg','DCIM/Camera/b.jpg','DCIM/Camera/test.webm'):
+                assert (target/'假日影集'/name).read_bytes()==phone.files[name]
         finally:
             server.shutdown()
             ctrl.cancel()
