@@ -1,0 +1,163 @@
+'use strict'
+let virtualMode=null,virtualCount=0
+function mountGrid(tile){
+  const grid=$('.photo-grid')
+  const pane=document.createElement('div')
+  pane.id='virtualPane'
+  grid.replaceWith(pane)
+  pane.append(grid)
+  let rowHeight,columns,frame,prev=-1
+  const redraw=()=>{
+    if(!pane.isConnected)return
+    const first=Math.max(0,Math.floor(pane.scrollTop/rowHeight)-1)
+    if(first===prev)return
+    prev=first
+    photoStart=first*columns
+    virtualCount=(Math.ceil(pane.clientHeight/rowHeight)+3)*columns
+    grid.style.paddingTop=(first*rowHeight)+'px'
+    grid.style.height=(Math.ceil(photoRows.length/columns)*rowHeight)+'px'
+    grid.innerHTML=photoRows.slice(photoStart,photoStart+virtualCount).map(tile).join('')
+    selectionBar()
+    loadTiles()
+  }
+  const resize=()=>{
+    columns=Math.max(2,Math.floor((pane.clientWidth+14)/178))
+    rowHeight=Math.ceil((pane.clientWidth-14*(columns-1))/columns)+74
+    grid.style.gridTemplateColumns=`repeat(${columns},minmax(0,1fr))`
+    grid.style.gridAutoRows=rowHeight+'px'
+    prev=-1
+    redraw()
+  }
+  pane.onscroll=()=>{cancelAnimationFrame(frame);frame=requestAnimationFrame(redraw)}
+  const observer=new ResizeObserver(()=>pane.isConnected?resize():observer.disconnect())
+  observer.observe(pane)
+  resize()
+}
+const nearby=new Map()
+function previewData(index,large,small){
+  const id=album.id,key=id+'-'+index
+  if(!large)return call('photo',{id,index,large,small})
+  if(!nearby.has(key)){
+    const request=call('photo',{id,index,large})
+    nearby.set(key,request)
+    request.catch(()=>nearby.delete(key))
+    if(nearby.size>3)nearby.delete(nearby.keys().next().value)
+  }
+  return nearby.get(key)
+}
+function preloadNearby(i){
+  if(previewRows[photoIndex]!==i)return
+  for(const next of [previewRows[photoIndex+1],previewRows[photoIndex-1]]){
+    if(album.kinds[next]==='照片')previewData(next,true).catch(()=>{})
+  }
+}
+function jpeg(data){
+  const img=new Image()
+  img.src=URL.createObjectURL(new Blob([Uint8Array.from(atob(data),v=>v.charCodeAt(0))],{type:'image/jpeg'}))
+  img.onload=img.onerror=()=>URL.revokeObjectURL(img.src)
+  return img
+}
+function frameAt(url,t,edge){
+  return new Promise((resolve,reject)=>{
+    const v=document.createElement('video')
+    v.muted=true
+    const finish=canvas=>{
+      clearTimeout(timer)
+      v.onerror=v.onseeked=v.onloadedmetadata=null
+      v.removeAttribute('src')
+      v.load()
+      if(canvas)resolve(canvas)
+      else reject(Error('无法提取视频画面'))
+    }
+    const timer=setTimeout(()=>finish(),7000)
+    v.onerror=()=>finish()
+    v.onloadedmetadata=()=>{
+      if(!Number.isFinite(v.duration))return finish()
+      v.currentTime=Math.max(.001,Math.min(t*v.duration,v.duration-.01))
+    }
+    v.onseeked=()=>{
+      const c=document.createElement('canvas')
+      const ratio=edge/Math.max(v.videoWidth,v.videoHeight)
+      c.width=Math.max(1,Math.floor(v.videoWidth*ratio))
+      c.height=Math.max(1,Math.floor(v.videoHeight*ratio))
+      c.getContext('2d').drawImage(v,0,0,c.width,c.height)
+      finish(c)
+    }
+    v.src=url
+  })
+}
+async function videoCover(box,index){
+  box.textContent='▶ 视频'
+  const id=album.id
+  try{
+    const cached=await collectionRequest('cover',{index})
+    if(!box.isConnected)return
+    if(cached.data)box.replaceChildren(jpeg(cached.data))
+    else{
+      const r=await call('video',{id,index})
+      const c=await frameAt(r.url,.12,360)
+      if(!box.isConnected)return
+      box.replaceChildren(c)
+      if(cached.enabled)await call('collection',{id,action:'saveCover',index,image:c.toDataURL('image/jpeg',.75).split(',')[1]})
+    }
+    box.classList.add('has-video')
+  }catch{box.textContent='▶ 视频'}
+}
+function videoScrub(box,video,url){
+  const slider=document.createElement('input')
+  slider.type='range';slider.min=0;slider.max=1000;slider.value=0
+  slider.setAttribute('aria-label','悬停预览视频画面，点击跳转')
+  const frame=document.createElement('div')
+  frame.className='seek-frame'
+  const line=document.createElement('div')
+  line.className='seek-line'
+  line.append(slider,frame)
+  box.after(line)
+  video.ontimeupdate=()=>{if(video.duration)slider.value=video.currentTime/video.duration*1000}
+  slider.oninput=()=>{if(video.duration)video.currentTime=slider.value*video.duration/1000}
+  let timer,seq=0
+  slider.onpointermove=e=>{
+    const t=e.offsetX/slider.clientWidth,cur=++seq
+    clearTimeout(timer)
+    timer=setTimeout(async()=>{
+      try{
+        const c=await frameAt(url,t,240)
+        if(cur!==seq||!frame.isConnected)return
+        frame.style.left=Math.max(15,Math.min(85,t*100))+'%'
+        frame.replaceChildren(c,document.createTextNode(Math.floor(t*video.duration)+' 秒'))
+      }catch{}
+    },140)
+  }
+  slider.onpointerleave=()=>{clearTimeout(timer);seq++;frame.replaceChildren()}
+}
+async function previewHandle(act,i){
+  const cache=(action,extra)=>call('cache',{action,...extra})
+  if(act==='cachedPage'){
+    const r=await cache('browse',{page:i})
+    showDialog('离线缩略图',`<p>显示所有备份库中缓存的画面，同一内容可能有多个尺寸。离线预览不能用于恢复原件。</p>
+      <div class="photo-grid" id="offline"></div><div class="actions">
+      ${button('cachedPage','上一页','secondary','',i?'data-i="'+(i-1)+'"':'disabled')}
+      ${button('cachedPage','下一页','secondary','',r.more?'data-i="'+(i+1)+'"':'disabled')}
+      ${button('previewOptions','返回设置')}</div>`)
+    for(const data of r.items)$('#offline').append(jpeg(data))
+    if(!r.items.length)$('#offline').textContent='暂无缓存'
+    return
+  }
+  if(act==='cacheClear')return showDialog('清空预览缓存',`<p>清除所有已缓存的照片预览和视频封面，离线浏览将暂不可用。原件及标记保留。</p>${button('doClear','清空缓存','danger')}`)
+  if(act==='doClear'){nearby.clear();await cache('clear')}
+  if(act==='cacheSave'){
+    await cache('save',{folder:$('#cachePath').value.trim(),enabled:$('#cacheOn').checked,encrypted:$('#cachePrivate').checked,limit:+$('#cacheLimit').value})
+    close()
+    return toast('预览设置已保存')
+  }
+  const r=await cache('info')
+  showDialog('预览与缓存',`<p>本地已存 ${num(r.count)} 项 · ${size(r.used)}。按最近使用时间淘汰旧画面。停用后保留已有缓存。</p>
+    <label class="label"><input type="checkbox" id="cacheOn" ${r.enabled?'checked':''}>在本机保存浏览过的画面</label>
+    <label class="label"><input type="checkbox" id="cachePrivate" ${r.encrypted?'checked':''}>使用当前 Windows 账户加密</label>
+    <div class="studio-form"><label>缓存目录（建议使用 SSD）<input id="cachePath" value="${esc(r.folder)}"></label>
+    <label>画面容量上限 MiB<input type="number" min="16" max="32768" id="cacheLimit" value="${r.limit}"></label></div>
+    <small>更换目录会保留旧目录缓存。切换加密方式前请先清空。数据库结构另占少量空间。</small>
+    <p class="photo-path">${esc(r.warning)}</p>
+    <div class="actions">${button('cachedPage','离线浏览','secondary','',r.enabled?'data-i="0"':'disabled')}
+      ${button('cacheClear','清空缓存','link') }${button('cacheSave','保存','primary')}</div>`)
+}

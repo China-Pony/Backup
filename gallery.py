@@ -83,7 +83,7 @@ def capture(path):
     return ''
 
 
-def scan(cache, dates=False, videos=False, similar=False):
+def scan(cache, dates=False, videos=False, similar=False, prior_rows=None):
     b.check(not (dates or similar) or Image, '读取拍摄时间需要 Pillow。')
     state = fs.load()
     files = state['files']
@@ -117,6 +117,8 @@ def scan(cache, dates=False, videos=False, similar=False):
         prior={}
     b.notify('phase', label='分析相似照片' if similar else '读取照片拍摄时间' if dates else '整理相册', size=0)
     result = {}
+    reused=0
+    indexed={}
     for name, (size, stamp, digest, modified, _) in photos:
         b.notify('checkpoint')
         entry = (name, size, digest, modified)
@@ -151,11 +153,19 @@ def scan(cache, dates=False, videos=False, similar=False):
                 taken = ''
         if digest in saved:
             result[digest] = taken
-        try:
-            fallback = datetime.fromtimestamp(float(stamp)).isoformat(' ', timespec='seconds')
-        except (ValueError, OSError, OverflowError):
-            fallback = ''
-        items.append([name, size, taken or fallback, bool(taken)])
+        # Cache only presentation rows. Always rebuild trusted entries from the live manifest.
+        rowkey=(name,size,digest,stamp,taken)
+        row=prior_rows.get(rowkey) if prior_rows else None
+        if row is None:
+            try:
+                fallback = datetime.fromtimestamp(float(stamp)).isoformat(' ', timespec='seconds')
+            except (ValueError, OSError, OverflowError):
+                fallback = ''
+            row=[name, size, taken or fallback, bool(taken)]
+        else:
+            reused+=1
+        indexed[rowkey]=row
+        items.append(row)
         entries.append(entry)
         if dates or similar:
             b.notify('photos',count=len(entries),total=len(photos))
@@ -175,17 +185,18 @@ def scan(cache, dates=False, videos=False, similar=False):
         os.replace(tmp,fingerprints)
     return dict(id=secrets.token_hex(12), items=items, entries=entries, decoder=bool(Image),
                 _device=state['device'], _revision=state['revision'],
-                _pairs=pairs, pairs={i:pairs[e[0]] for i,e in enumerate(entries) if e[0] in pairs},
+                _indexed=indexed,reused=reused,
+                _pairs=pairs, pairs={i:pairs[e[0]][:50] for i,e in enumerate(entries) if e[0] in pairs},
                 cameras=[camera.get(e[2],'') for e in entries], kinds=kinds,origins=origins,groups=groups,analyzed=similar,skipped=skipped)
 
 
-def render(path, large):
+def render(path, large, small=False):
     with decoders:
         b.check(Image is not None, '本机缺少 Pillow，无法显示缩略图。')
         try:
             with open_pixels(path) as im:
                 b.check(im.width * im.height <= 85000000,'照片尺寸过大。')
-                edge = 1920 if large else 360
+                edge = 1920 if large else 180 if small else 360
                 im.thumbnail((edge, edge))
                 frame = ImageOps.exif_transpose(im).convert('RGB')
                 out = io.BytesIO()

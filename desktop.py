@@ -18,6 +18,8 @@ import health
 import insights
 import gallery
 import studio
+import previews
+import base64
 import virtual_albums as albums
 import task_tools
 import maintenance
@@ -189,6 +191,8 @@ class Controller:
         self.power = task_tools.Countdown()
         self.armed = False
         self.reports = {}
+        self.gallery_rows={}
+        self.cache=previews.Cache(self.settings,pref)
         self.album_db = self.settings.with_name('albums.sqlite3')
         self.album_plan = self.exported = None
         self.last_health = 0
@@ -235,6 +239,7 @@ class Controller:
         prefs.update({k:self.state[k] for k in ('interval','batteryMin','chargingOnly','remind','alerts','limit')})
         prefs.update(profiles=self.profiles,rules=self.state['rules'],patrol=self.state['patrol'])
         prefs.update({key:self.state[key] for key in ('theme','welcome','standalone','tray','language','updates')})
+        prefs.update(previews=self.cache.config)
         prefs.update(changes)
         self.settings.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.settings.with_suffix('.tmp')
@@ -834,7 +839,8 @@ class Controller:
         if kind=='album':
             volume=destinations.check(b.ROOT,self.volume)
             report=gallery.scan(self.settings.with_name('photo-dates.json'),params.get('dates') is True,
-                                params.get('videos') is True,params.get('similar') is True)
+                                params.get('videos') is True,params.get('similar') is True,self.gallery_rows)
+            self.gallery_rows=report.pop('_indexed')
             destinations.check(b.ROOT,volume)
             try:
                 albums.initialize(self.album_db,report,volume)
@@ -1134,6 +1140,11 @@ class Controller:
 
     def api(self, data):
         op = data.get('op')
+        if op=='cache':
+            with self.lock:
+                self.check_location(data)
+                b.check(not self.busy,'请等待当前任务结束。')
+                return self.cache.settings(data,self.write_settings)
         if op=='collection':
             with self.lock:
                 self.check_location(data)
@@ -1142,6 +1153,15 @@ class Controller:
                 b.check(report and report['id']==data.get('id') and not report.get('collectionError'),
                         '请先刷新本地相册。')
                 destinations.check(b.ROOT,report['_volume'])
+                if data.get('action') in ('cover','saveCover'):
+                    i=data.get('index')
+                    b.check(type(i)==int and 0<=i<len(report['entries']) and report['kinds'][i]=='视频','请选择视频。')
+                    entry=report['entries'][i]
+                    gallery.photo_path(entry)
+                    k=previews.key(report['_scope'],entry,360)
+                    if data['action']=='cover':
+                        return dict(data=self.cache.get(k),enabled=self.cache.config['enabled'])
+                    return self.cache.cover(k,data.get('image',''))
                 if data.get('action')=='preview':
                     self.album_plan=albums.plan(self.album_db,report,data)
                     return {k:v for k,v in self.album_plan.items() if not k.startswith('_')}
@@ -1248,7 +1268,15 @@ class Controller:
                 return gallery.detail_image(path)
             if op=='exif':
                 return gallery.details(path)
-            return gallery.render(path,data.get('large') is True)
+            edge=1920 if data.get('large') is True else 180 if data.get('small') is True else 360
+            k=previews.key(report.get('_scope',''),entry,edge)
+            config=self.cache.config
+            cached=self.cache.get(k)
+            if cached:
+                return dict(data=cached,cached=True)
+            result=gallery.render(path,edge==1920,edge==180)
+            self.cache.put(k,edge,base64.b64decode(result['data']),config)
+            return result
         if op=='picture':
             with self.lock:
                 self.check_location(data)

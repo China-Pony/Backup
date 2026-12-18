@@ -72,7 +72,7 @@ function selectionBar(){
   const disabled=photoRows.length?'':'disabled'
   $('#selectionBar').innerHTML=`<div class="actions">
     <b aria-live="polite">${picked.size?`已选 ${num(picked.size)} 项 · ${size(pickedBytes)}`:`匹配 ${num(photoRows.length)} 项`}</b>
-    ${button('pickPage','选本页','link','',disabled)}
+    ${button('pickPage',$('#virtualPane')?'选当前加载区':'选本页','link','',disabled)}
     ${photoRows.length>30?button('pickAll',`选全部匹配 (${num(photoRows.length)})`,'link'):''}
     ${picked.size?button('pickNone','清空选择','link'):''}
     </div><div class="actions">
