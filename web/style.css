@@ -440,3 +440,14 @@ dialog input,dialog select {max-width:100%;min-width:0}
   .photo-controls [data-act=pickLarge] {flex:1 1 100%;margin:0}
   #largePhoto.zoom-stage {height:40dvh}
 }
+
+.studio-tools{margin:12px 0;flex-wrap:wrap}
+.studio-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,205px),1fr));gap:14px;align-items:end;margin:14px 0}
+.studio-form label{display:grid;gap:6px;min-width:0;color:var(--muted)}
+.studio-form input:not([type=checkbox]),.studio-form select{width:100%;min-width:0}
+dialog:has(#comparePhotos){width:min(96vw,1560px)}
+#comparePhotos{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;margin-top:10px}
+#comparePhotos label{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.compareBox{height:60vh;position:relative;overflow:hidden;background:#101316;color:white;cursor:grab;touch-action:none}
+#comparePhotos:has(>div:nth-child(3)) .compareBox{height:32vh}
+.compareBox img{position:absolute;left:50%;top:50%;max-width:none;max-height:none;pointer-events:none}

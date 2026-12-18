@@ -22,6 +22,7 @@ function setPicked(i,on){
   if(picked.has(i)===on) return
   if(on) picked.add(i)
   else picked.delete(i)
+  scheduleDraft()
   pickedBytes+=(on?1:-1)*album.items[i][1]
 }
 function switchCollection(id,adding=''){
@@ -75,6 +76,7 @@ function selectionBar(){
     ${photoRows.length>30?button('pickAll',`选全部匹配 (${num(photoRows.length)})`,'link'):''}
     ${picked.size?button('pickNone','清空选择','link'):''}
     </div><div class="actions">
+    ${picked.size?button("markEditor","评分与标签"):""}${[2,4].includes(picked.size)?button("comparePhotos","同步对比"):""}
     ${addingTo()?button('acceptAdd','确认加入','primary','check',picked.size?'':'disabled'):`
     ${picked.size&&active?button('removeMembers','从相册移出','secondary'):''}
     ${picked.size?button('newCollection','用已选项新建',album.collections.length?'secondary':'primary'):''}
@@ -141,11 +143,12 @@ async function saveCollection(member,direct=false){
 }
 async function previewCollection(){
   const picker=$('#pcPicker'), folder=pcFolder
-  const r=await collectionRequest('preview',{path:folder.path,volume:folder.volume,tree:$('#collectionTree').checked})
+  const r=await collectionRequest('preview',{path:folder.path,volume:folder.volume,tree:$('#collectionTree').checked,companions:$('#withCompanions').checked})
   if(!picker.isConnected||folder!==pcFolder) return
   exportPreview=r
   showDialog('确认导出整个相册',`<section id="collectionExport"><b class="album-name">${esc(r.title)}</b>
-    <p>${num(r.count-r.videos)} 张照片 · ${num(r.videos)} 个视频 · ${size(r.size)}，包含筛选外的所有项目。</p>
+    <p>${num(r.count-r.videos-r.attachments)} 张照片 · ${num(r.videos)} 个视频 · ${size(r.size)}，包含筛选外的所有项目。</p>
+    ${r.attachments?`<details><summary>另含 ${r.attachments} 个关联文件，展开核对</summary>${r.attached.map(name=>`<p class="photo-path">${esc(name)}</p>`).join('')}</details>`:''}
     <div class="pc-summary"><small>新建文件夹</small><p class="photo-path">${esc(r.path)}</p>
     <p>${r.tree?'保留手机目录结构':'集中放在同一文件夹'} · ${gib(r.free)} 可用</p></div>
     <p>${r.renamed?`${num(r.renamed)} 个重名文件将自动添加序号。`:''}逐个复制原件并回读校验，不覆盖已有文件。中途取消后需重新导出。</p></section>

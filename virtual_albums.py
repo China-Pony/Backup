@@ -181,6 +181,9 @@ def edit(path, report, data):
                                ((key, *entries[i][:3]) for i in rows if i not in matched))
                 changed = db.total_changes - before
         collections = read_all(db, report)
+        if 'studio' in report:
+            import studio
+            studio.save(path,report,db,studio.read(db,report['_scope']))
     report['collections'] = collections
     return dict(collections=collections, id=key, changed=changed)
 
@@ -230,6 +233,9 @@ def plan(path, report, data):
         final = parent / f'{name} ({n})'
     tree = data.get('tree') is True
     entries = [report['entries'][i] for i in matched]
+    import studio
+    extra=studio.companions(report,entries) if data.get('companions') is True else []
+    entries.extend(extra)
     names = list(output_names(entries, tree))
     total = sum(e[1] for e in entries)
     videos = sum(report['kinds'][i] == '视频' for i in matched)
@@ -237,7 +243,7 @@ def plan(path, report, data):
     b.check(total <= free, '目标磁盘剩余空间不足，请选择其他位置。')
     return dict(id=token(), album=report['id'], collection=key, token=data['token'],
                 path=str(final), volume=volume, tree=tree, title=name, free=free,
-                count=len(entries), videos=videos, size=total, renamed=sum(r for _, r in names),
+                count=len(entries), attachments=len(extra), attached=[e[0] for e in extra], videos=videos, size=total, renamed=sum(r for _, r in names),
                 _entries=entries, _names=names)
 
 

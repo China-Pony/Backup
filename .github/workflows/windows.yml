@@ -25,6 +25,7 @@ jobs:
       - run: 'python -m pip install --only-binary=:all: -r requirements.txt pyinstaller==6.22.3'
       - run: python -X utf8 -B -m unittest -q
       - run: node --check web/app.js
+      - run: node --check web/studio.js
       - run: node --check web/collections.js
       - run: node --check web/language.js
       - run: python -X utf8 -B build_release.py
@@ -62,4 +63,9 @@ jobs:
           $version = python -X utf8 -c "import product;print('v'+product.VERSION)"
           if ($LASTEXITCODE) { throw 'version' }
           $assets = (Get-ChildItem dist -File).FullName
-          gh release create $version @assets --target $env:GITHUB_SHA --generate-notes --title "Backup $version"
+          $notes = "docs/$version.md"
+          if (Test-Path -LiteralPath $notes) {
+            gh release create $version @assets --target $env:GITHUB_SHA --notes-file $notes --title "Backup $version" --latest
+          } else {
+            gh release create $version @assets --target $env:GITHUB_SHA --generate-notes --title "Backup $version"
+          }

@@ -16,6 +16,7 @@ import backup
 HERE = Path(__file__).resolve().parent
 ASSETS = {'/': ('index.html','text/html'), '/app.js': ('app.js','text/javascript'),
           '/style.css': ('style.css','text/css'), '/media.svg': ('media.svg','image/svg+xml'),
+          '/studio.js': ('studio.js','text/javascript'),
           '/collections.js': ('collections.js','text/javascript'),
           '/language.js': ('language.js','text/javascript'), '/logo.svg': ('logo.svg','image/svg+xml')}
 

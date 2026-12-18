@@ -11,6 +11,7 @@ import threading
 import backup as b
 import folder_store as fs
 import insights
+import studio
 
 try:
     from PIL import Image, ImageOps
@@ -93,6 +94,14 @@ def scan(cache, dates=False, videos=False, similar=False):
             saved = {}
     except (ValueError, OSError):
         saved = {}
+    cameras=cache.with_name('cameras.json')
+    try:
+        camera=json.loads(cameras.read_text(encoding='utf8'))
+        if type(camera)!=dict:
+            camera={}
+    except (ValueError,OSError):
+        camera={}
+    pairs=studio.groups(files)
     photos = [(n, v) for n, v in files.items() if insights.category(n)=='照片'
               or videos and insights.category(n)=='视频']
     kinds=[]
@@ -128,6 +137,12 @@ def scan(cache, dates=False, videos=False, similar=False):
         if not isinstance(taken,str):
             saved.pop(digest,None)
             taken=''
+        if dates and kind=='照片' and digest not in camera:
+            try:
+                with metadata(photo_path(entry)) as (info,_,_,_):
+                    camera[digest]=' '.join(str(info.get(k,''))[:120] for k in (272,42036)).strip()
+            except Exception:
+                pass
         if dates and kind=='照片' and digest not in saved:
             try:
                 taken = capture(photo_path(entry))
@@ -145,6 +160,8 @@ def scan(cache, dates=False, videos=False, similar=False):
         if dates or similar:
             b.notify('photos',count=len(entries),total=len(photos))
     if dates:
+        cameras.parent.mkdir(parents=True,exist_ok=True)
+        cameras.write_text(json.dumps(camera),encoding='utf8')
         cache.parent.mkdir(exist_ok=True, parents=True)
         tmp = cache.with_suffix('.tmp')
         tmp.write_text(json.dumps(result), encoding='utf8')
@@ -158,7 +175,8 @@ def scan(cache, dates=False, videos=False, similar=False):
         os.replace(tmp,fingerprints)
     return dict(id=secrets.token_hex(12), items=items, entries=entries, decoder=bool(Image),
                 _device=state['device'], _revision=state['revision'],
-                kinds=kinds,origins=origins,groups=groups,analyzed=similar,skipped=skipped)
+                _pairs=pairs, pairs={i:pairs[e[0]] for i,e in enumerate(entries) if e[0] in pairs},
+                cameras=[camera.get(e[2],'') for e in entries], kinds=kinds,origins=origins,groups=groups,analyzed=similar,skipped=skipped)
 
 
 def render(path, large):

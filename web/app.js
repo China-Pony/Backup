@@ -198,6 +198,8 @@ async function update(op = 'state', data = {}) {
   if (state?.space && state.space!==next.space && reportData?.id===state.space && $('dialog').open && $('#detailRows')) close()
   if (state?.album && state.album!==next.album) {
     album=null
+    clearTimeout(draftTimer)
+    if($('#studioEdit,#comparePhotos,#catalogFile')) close()
     resetPicked()
     collectionId=addingId=''
     if($('#collectionEdit,#collectionExport')||($('#pcPicker')&&comparing==='collection')) close()
@@ -625,6 +627,7 @@ function galleryPage() {
   album.groups.forEach((members,id)=>members.forEach(i=>groupByPhoto.set(i,id+1)))
   const filters=[['','全部媒体'],['photos','仅照片'],['videos','仅视频'],['large','大于 100 MB'],
     ...[...new Set(album.origins)].map(origin=>[origin,origin])]
+  filters.push(...studioFilters())
   if(album.analyzed) filters.push(['similar','相似照片 · '+album.groups.length+' 组'])
   if(!filters.some(([id])=>id===photoFilter)) photoFilter=''
   const videoCount=album.kinds.filter(t=>t==='视频').length
@@ -632,11 +635,11 @@ function galleryPage() {
   return head+`<p class="sub">${num(album.items.length-videoCount)} 张照片 · ${num(videoCount)} 个视频 · ${num(album.items.filter(r=>r[3]).length)} 张有拍摄时间，其余按修改时间显示。首次读取拍摄时间可能较久。</p>
     ${!album.decoder?'<p class="alert error">当前 Python 缺少 Pillow，无法生成预览。</p>':''}
     ${album.analyzed?`<div class="alert">找到 ${num(album.groups.length)} 组相似照片，跳过 ${num(album.skipped)} 张无法解析的照片。分组仅供人工比对。${button('showSimilar','查看分组','link')}</div>`:''}
-    ${shelf}
+    ${shelf}${studioBar()}
     <div class="timeline" aria-label="按月浏览">${months.map((m,i)=>`<button class="secondary" aria-pressed="${photoMonth===m}" data-act="timeline" data-i="${i}">${esc(m)} <small>${num(counts.get(m))}</small></button>`).join('')}</div>
     <div class="searchbar space">
     ${selectList('photoFilter','智能相册',filters,photoFilter)}
-    <input id="photoQ" type="search" aria-label="搜索相册" placeholder="搜索文件名或目录" value="${esc(photoQ)}">
+    <input id="photoQ" type="search" aria-label="搜索相册" placeholder="文件名、目录、标签或备注" value="${esc(photoQ)}">
     ${selectList('photoMonth','筛选月份',[['','全部月份'],...months.map(m=>[m,m])],photoMonth)}
     ${selectList('photoOrder','照片排序',[['new','最新在前'],['old','最早在前'],['big','最大在前']],photoOrder)}</div>
     <div id="photos"></div></section>`
@@ -647,10 +650,11 @@ function highlightMonth(){
 function drawPhotos() {
   if (!$('#photos')) return
   const q=photoQ.toLowerCase().trim()
-  const matches=i=>!photoFilter||photoFilter===album.origins[i]||
+  const extra=studioMatch()
+  const matches=i=>extra(i)||!photoFilter||photoFilter===album.origins[i]||
     (photoFilter==='photos'&&album.kinds[i]==='照片')||(photoFilter==='videos'&&album.kinds[i]==='视频')||
     (photoFilter==='large'&&album.items[i][1]>100000000)||(photoFilter==='similar'&&groupByPhoto.has(i))
-  photoRows=collectionRows().filter(i=>matches(i)&&album.items[i][0].toLowerCase().includes(q) && album.items[i][2].startsWith(photoMonth))
+  photoRows=collectionRows().filter(i=>matches(i)&&(!q||[album.items[i][0],markOf(i).tags,markOf(i).note].some(v=>v?.toLowerCase().includes(q))) && album.items[i][2].startsWith(photoMonth))
   photoRows.sort((a,b)=>photoOrder==='big'?album.items[b][1]-album.items[a][1]:
     album.items[a][2].localeCompare(album.items[b][2])*(photoOrder==='old'?1:-1))
   if(photoFilter==='similar') photoRows.sort((a,b)=>groupByPhoto.get(a)-groupByPhoto.get(b))
@@ -665,7 +669,7 @@ function drawPhotos() {
       const [name,n,stamp]=album.items[i]
       return `<div class="photo-tile">${canPick?`<label class="photo-select"><input type="checkbox" data-pick="${i}" aria-label="勾选 ${esc(name)}" ${picked.has(i)?'checked':''}></label>`:''}
         <button data-act="photo" data-i="${photoStart+k}" title="${esc(name)}"><span class="photo-box" data-index="${i}">加载中</span>
-        <b>${photoFilter==='similar'?'第 '+groupByPhoto.get(i)+' 组 · ':''}${esc(name.split('/').pop())}</b><small>${esc(stamp.slice(0,10))} · ${size(n)}</small></button></div>`
+        <b>${marker(i)}${photoFilter==='similar'?'第 '+groupByPhoto.get(i)+' 组 · ':''}${esc(name.split('/').pop())}</b><small>${esc(stamp.slice(0,10))} · ${size(n)}</small></button></div>`
     }).join('')+'</div>'+paging(photoStart,photoRows.length,30).replace('data-act="prev"','data-act="photoPrev"').replace('data-act="next"','data-act="photoNext"')
   selectionBar()
   const queue=[...document.querySelectorAll('.photo-box')]
@@ -719,7 +723,8 @@ function lightbox(index) {
      <small id="zoomLevel"></small><button class="secondary" id="zoomIn" aria-label="放大" disabled>＋</button>
      <button class="link" id="zoomNative" disabled>100%</button><button class="link" id="zoomFit" disabled>适应窗口</button>
      <small>滚轮或双击缩放，拖动查看细节</small></div>`}
-   <p class="photo-path">${esc(name)}</p>
+   <p class="photo-path">${marker(i)} ${esc(name)} ${esc(markOf(i).tags||'')} ${esc(markOf(i).note||'')}</p>
+   ${album.pairs?.[i]?`<details><summary>关联文件</summary>${album.pairs[i].map(f=>`<p class="photo-path">${esc(f)}</p>`).join('')}</details>`:''}
    <p class="sub">${taken?'拍摄':'修改'}时间 ${esc(stamp)} · ${size(n)}</p>
    ${video?'':'<details id="exif"><summary>EXIF 与图片信息</summary><div>读取中…</div></details>'}
    `)
@@ -1136,7 +1141,7 @@ async function openDestination(copy=false) {
   pcFolder = null
   showDialog(copy==='collection'?'选择相册导出位置':copy==='space'?'选择第二份备份':copy?'选择副本或迁移目标':'选择电脑备份位置', `<div id="pcPicker">
     ${copy==='collection'?`<p class="sub">选择父文件夹，导出时会新建「${esc(currentCollection().title)}」文件夹。</p>
-      <label class="label"><input id="collectionTree" type="checkbox">保留手机目录结构</label>`:copy==='space'?'<p>选择另一块物理硬盘上包含「当前备份」和索引的文件夹。只读取，不切换位置。</p>':copy?`<p class="sub">源位置 · ${esc(state.destination)}。请选择独立的目标文件夹。</p>`:''}
+      <label class="label"><input id="collectionTree" type="checkbox">保留手机目录结构</label><label class="label"><input type="checkbox" id="withCompanions">同时导出同目录的配套文件与连拍组（请核对预览）</label>`:copy==='space'?'<p>选择另一块物理硬盘上包含「当前备份」和索引的文件夹。只读取，不切换位置。</p>':copy?`<p class="sub">源位置 · ${esc(state.destination)}。请选择独立的目标文件夹。</p>`:''}
     <div class="between"><b>本地、移动硬盘和已映射 NAS</b>${button('driveRefresh', '刷新磁盘', 'link', 'refresh')}</div>
     <div id="drives">正在检测磁盘…</div>
     <div class="searchbar"><button class="circle" data-act="pcUp" disabled aria-label="上一级文件夹">${icon('back')}</button>
@@ -1460,11 +1465,13 @@ async function handle(act, i) {
       setPicked(i,!picked.has(i))
       return selectionBar()
     }
-    case 'pickNone': resetPicked();return selectionBar()
+    case 'compareFit':case 'compareOne':return
+    case 'draftLoad':case 'markEditor':case 'ruleEditor':case 'markSave':case 'ruleSave':case 'dropRule':case 'catalog':case 'catalogOut':case 'catalogIn':case 'comparePhotos':return studioHandle(act)
+    case 'pickNone': resetPicked();saveDraft();return selectionBar()
     case 'pickPage': case 'pickAll':
       for(const row of act==='pickAll'?photoRows:photoRows.slice(photoStart,photoStart+30)) setPicked(row,true)
       return selectionBar()
-    case 'reloadAlbum': return start('album',{videos:true})
+    case 'reloadAlbum': saveDraft();await draftQueue;return start('album',{videos:true})
     case 'readDates': return start('album',{dates:true,videos:true})
     case 'photoPrev': case 'photoNext':
       photoStart+=act==='photoPrev'?-30:30

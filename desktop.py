@@ -17,6 +17,7 @@ import destinations
 import health
 import insights
 import gallery
+import studio
 import virtual_albums as albums
 import task_tools
 import maintenance
@@ -837,6 +838,7 @@ class Controller:
             destinations.check(b.ROOT,volume)
             try:
                 albums.initialize(self.album_db,report,volume)
+                studio.initialize(self.album_db,report)
             except ValueError as exc:
                 report['collectionError']=str(exc)
             destinations.check(b.ROOT,volume)
@@ -1143,7 +1145,13 @@ class Controller:
                 if data.get('action')=='preview':
                     self.album_plan=albums.plan(self.album_db,report,data)
                     return {k:v for k,v in self.album_plan.items() if not k.startswith('_')}
-                result=albums.edit(self.album_db,report,data)
+                if data.get('action') in ('draft','mark','rule','dropRule','share','history','import'):
+                    result=studio.action(self.album_db,report,data)
+                    if 'studio' not in result:
+                        return result
+                else:
+                    studio.snapshot(self.album_db, report)
+                    result=albums.edit(self.album_db,report,data)
                 self.album_plan=None
                 result['version']=report['collectionVersion']=albums.token()
                 self.update(collectionVersion=result['version'])
