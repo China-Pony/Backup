@@ -26,6 +26,7 @@ function setPicked(i,on){
   pickedBytes+=(on?1:-1)*album.items[i][1]
 }
 function switchCollection(id,adding=''){
+  aiResult=null
   addingId=adding
   resetPicked()
   collectionId=id

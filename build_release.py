@@ -27,6 +27,7 @@ def build(output, *, portable_only=False):
         root=Path(d)
         run(sys.executable,'-m','PyInstaller','--clean','--noconfirm','--windowed','--onedir',
             '--noupx','--exclude-module','pillow_heif','--collect-binaries','rawpy',
+            '--collect-binaries','onnxruntime','--collect-data','cv2',
             '--name','Backup','--add-data',str(ROOT/'web')+':web','--specpath',d,
             '--distpath',root/'dist','--workpath',root/'work','--log-level','WARN','app.py')
         folder=root/'dist/Backup'
@@ -35,8 +36,12 @@ def build(output, *, portable_only=False):
         licenses=folder/'licenses'
         licenses.mkdir()
         shutil.copy(Path(sys.base_prefix)/'LICENSE.txt',licenses/'Python.txt')
-        for name in ('Pillow','PyInstaller','cryptography','cffi','pycparser','pi-heif','rawpy','numpy'):
+        for name in ('Pillow','PyInstaller','cryptography','cffi','pycparser','pi-heif','rawpy','numpy','opencv-python-headless','onnxruntime-directml','flatbuffers','protobuf','sympy','mpmath'):
             for p in metadata.files(name):
+                if p.name.lower().startswith(('license','thirdpartynotices','copying')) and '.dist-info/licenses/' not in str(p) and p.suffix.lower() in ('','.txt','.md'):
+                    target=licenses/name/p.name
+                    target.parent.mkdir(parents=True,exist_ok=True)
+                    shutil.copy(p.locate(),target)
                 if '.dist-info/licenses/' in str(p):
                     rel=str(p).split('.dist-info/licenses/',1)[1]
                     target=licenses/name/rel

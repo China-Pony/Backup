@@ -199,6 +199,8 @@ async function update(op = 'state', data = {}) {
   if (state?.album && state.album!==next.album) {
     album=null
     nearby.clear()
+    aiResult=null
+    if($('#visionPanel')) close()
     clearTimeout(draftTimer)
     if($('#studioEdit,#comparePhotos,#catalogFile')) close()
     resetPicked()
@@ -362,11 +364,11 @@ function paint() {
     const pct = Math.min(100, Math.floor((j.done / Math.max(1, j.size)) * 100))
     const focusedStop=document.activeElement?.dataset.act==='stop'
     const transferring=['backup','auto'].includes(j.kind)
-    const waiting=['verify','migrate','compare','audit','versions','recoverVersions','restore','purge','album','exportAlbum'].includes(j.kind)?'正在处理本地文件':'请保持手机连接'
+    const waiting=['verify','migrate','compare','audit','versions','recoverVersions','restore','purge','album','aiRun','aiDownload','exportAlbum'].includes(j.kind)?'正在处理本地文件':'请保持手机连接'
     $('#activity').innerHTML =
-      `<div class="panel"><div class="between"><h2>${esc(j.label)}</h2>${button('stop', j.kind === 'backup' ? '暂停备份' : '停止任务', 'danger', '', j.stopping ? 'disabled' : '')}</div>
+      `<div class="panel"><div class="between"><h2>${esc(j.label)}</h2>${button('stop', j.kind === 'backup' ? '暂停备份' : j.kind==='aiRun'?'暂停分析':'停止任务', 'danger', '', j.stopping ? 'disabled' : '')}</div>
    <progress aria-label="本阶段进度" max="100" ${j.size ? 'value="' + pct + '"' : ''}></progress><div class="between sub">
-   <span>${transferring || j.kind === 'verify' ? `第 ${j.index} / ${j.count} 包　` : ''}${j.kind==='album'?(j.size?num(j.done)+' / '+num(j.size)+' 张':'读取本地照片'):j.size ? size(Math.min(j.done, j.size)) + ' / ' + size(j.size) : waiting}</span>
+   <span>${transferring || j.kind === 'verify' ? `第 ${j.index} / ${j.count} 包　` : ''}${['album','aiRun'].includes(j.kind)?(j.size?num(j.done)+' / '+num(j.size)+' 张':'读取本地照片'):j.size ? size(Math.min(j.done, j.size)) + ' / ' + size(j.size) : waiting}</span>
    <b>${j.size ? (j.speed ? size(j.speed) + '/s　' : '') + pct + '%' : ''}</b></div>${liveTime(j)}
    ${transferring ? `<p class="checkpoint">${icon('shield')}${j.saved ? '本包断点已保存 ' + size(j.saved) : '自动保存断点'} · 中断后可重新扫描续传</p>` : ''}</div>`
     if (focusedStop) $('[data-act=stop]').focus({preventScroll:true})
@@ -609,6 +611,7 @@ let photoFilter='',groupByPhoto=new Map()
 let album, photoRows=[], previewRows=[], photoStart=0, photoQ='', photoMonth='', photoOrder='new', photoIndex=0
 function galleryPage() {
   const head=`<section class="panel"><div class="headline"><h2>本地相册</h2><div class="actions">
+    ${album?.canCollect?button('aiPanel','本地智能相册','secondary','search',disabled()):''}
     ${button('previewOptions','预览与缓存')}
     ${button('reloadAlbum','刷新','secondary','refresh',disabled())}
     ${button('similar','查找相似照片','secondary','search',disabled())}
@@ -637,7 +640,7 @@ function galleryPage() {
   return head+`<p class="sub">${num(album.items.length-videoCount)} 张照片 · ${num(videoCount)} 个视频 · ${num(album.items.filter(r=>r[3]).length)} 张有拍摄时间，其余按修改时间显示。复用 ${num(album.reused||0)} 项索引。首次读取拍摄时间可能较久。</p>
     ${!album.decoder?'<p class="alert error">当前 Python 缺少 Pillow，无法生成预览。</p>':''}
     ${album.analyzed?`<div class="alert">找到 ${num(album.groups.length)} 组相似照片，跳过 ${num(album.skipped)} 张无法解析的照片。分组仅供人工比对。${button('showSimilar','查看分组','link')}</div>`:''}
-    ${shelf}${studioBar()}
+    ${shelf}${studioBar()}${aiSummary()}
     <div class="timeline" aria-label="按月浏览">${months.map((m,i)=>`<button class="secondary" aria-pressed="${photoMonth===m}" data-act="timeline" data-i="${i}">${esc(m)} <small>${num(counts.get(m))}</small></button>`).join('')}</div>
     <div class="searchbar space">
     ${selectList('photoFilter','智能相册',filters,photoFilter)}
@@ -656,10 +659,11 @@ function drawPhotos() {
   const matches=i=>extra(i)||!photoFilter||photoFilter===album.origins[i]||
     (photoFilter==='photos'&&album.kinds[i]==='照片')||(photoFilter==='videos'&&album.kinds[i]==='视频')||
     (photoFilter==='large'&&album.items[i][1]>100000000)||(photoFilter==='similar'&&groupByPhoto.has(i))
-  photoRows=collectionRows().filter(i=>matches(i)&&(!q||[album.items[i][0],markOf(i).tags,markOf(i).note].some(v=>v?.toLowerCase().includes(q))) && album.items[i][2].startsWith(photoMonth))
+  photoRows=collectionRows().filter(i=>(!aiResult||aiResult.rank.has(i))&&matches(i)&&(!q||[album.items[i][0],markOf(i).tags,markOf(i).note].some(v=>v?.toLowerCase().includes(q))) && album.items[i][2].startsWith(photoMonth))
   photoRows.sort((a,b)=>photoOrder==='big'?album.items[b][1]-album.items[a][1]:
     album.items[a][2].localeCompare(album.items[b][2])*(photoOrder==='old'?1:-1))
   if(photoFilter==='similar') photoRows.sort((a,b)=>groupByPhoto.get(a)-groupByPhoto.get(b))
+  if(aiResult)photoRows.sort((a,b)=>aiResult.rank.get(a)-aiResult.rank.get(b))
   if (photoStart>=photoRows.length) photoStart=0
   const virtual=virtualMode??photoRows.length>300
   const page=virtual?[]:photoRows.slice(photoStart,photoStart+30)
@@ -674,7 +678,7 @@ function drawPhotos() {
       const [name,n,stamp]=album.items[i]
       return `<div class="photo-tile">${canPick?`<label class="photo-select"><input type="checkbox" data-pick="${i}" aria-label="勾选 ${esc(name)}" ${picked.has(i)?'checked':''}></label>`:''}
         <button data-act="photo" data-i="${photoStart+k}" title="${esc(name)}"><span class="photo-box" data-index="${i}">加载中</span>
-        <b>${marker(i)}${photoFilter==='similar'?'第 '+groupByPhoto.get(i)+' 组 · ':''}${esc(name.split('/').pop())}</b><small>${esc(stamp.slice(0,10))} · ${size(n)}</small></button></div>`
+        <b>${esc(aiResult?.labels?.[i]||'')} ${marker(i)}${photoFilter==='similar'?'第 '+groupByPhoto.get(i)+' 组 · ':''}${esc(name.split('/').pop())}</b><small>${esc(stamp.slice(0,10))} · ${size(n)}${aiFlag(i)}</small></button></div>`
     }
   if(virtual&&photoRows.length) return mountGrid(tile)
   selectionBar()
@@ -736,6 +740,7 @@ function lightbox(index) {
    <p class="photo-path">${marker(i)} ${esc(name)} ${esc(markOf(i).tags||'')} ${esc(markOf(i).note||'')}</p>
    ${album.pairs?.[i]?`<details><summary>关联文件（最多显示 50 项）</summary>${album.pairs[i].map(f=>`<p class="photo-path">${esc(f)}</p>`).join('')}</details>`:''}
    <p class="sub">${taken?'拍摄':'修改'}时间 ${esc(stamp)} · ${size(n)}</p>
+   ${video?'':`<div id="aiImage">${button('aiDetail','查看本地分析详情','link','',`data-i="${i}"`)}</div>`}
    ${video?'':'<details id="exif"><summary>EXIF 与图片信息</summary><div>读取中…</div></details>'}
    `)
   selectionBar()
@@ -858,7 +863,7 @@ function preferences() {
     <p>备份完成、USB 中断、任务失败或检测到磁盘风险时提醒。Windows 通知设置可能影响显示。开启并保存后会发送测试通知。</p>
     <div class="actions">${button('close','取消')}${button('savePrefs','保存设置','primary')}</div>`)
 }
-const taskNames={exportAlbum:'导出相册',vaultSave:'加密快照',vaultCheck:'加密核验',vaultRestore:'解密另存',ruleTest:'规则预览',rescue:'恢复核验',applyRescue:'灾难恢复',backup:'手动备份',auto:'自动备份',scan:'扫描',space:'空间检查',stats:'统计',album:'相册',power:'关机',alert:'通知',health:'硬盘健康',refresh:'刷新',test:'测速',repair:'修复',audit:'完整性检查',verify:'校验',restore:'恢复',migrate:'复制迁移',compare:'比较',duplicates:'重复检查',omissions:'遗漏检查',versions:'历史版本',purge:'清理回收区',recoverVersions:'恢复版本',install:'安装工具'}
+const taskNames={aiRun:'本地分析',aiDownload:'下载模型',exportAlbum:'导出相册',vaultSave:'加密快照',vaultCheck:'加密核验',vaultRestore:'解密另存',ruleTest:'规则预览',rescue:'恢复核验',applyRescue:'灾难恢复',backup:'手动备份',auto:'自动备份',scan:'扫描',space:'空间检查',stats:'统计',album:'相册',power:'关机',alert:'通知',health:'硬盘健康',refresh:'刷新',test:'测速',repair:'修复',audit:'完整性检查',verify:'校验',restore:'恢复',migrate:'复制迁移',compare:'比较',duplicates:'重复检查',omissions:'遗漏检查',versions:'历史版本',purge:'清理回收区',recoverVersions:'恢复版本',install:'安装工具'}
 async function taskHistory() {
   reportData=await call('tasks')
   const labels={success:'完成',error:'失败',stopped:'已取消',warning:'警告',info:'提示'}
@@ -1360,6 +1365,7 @@ async function handle(act, i) {
     go(act)
     return
   }
+  if(act.startsWith('ai'))return aiHandle(act,i)
   switch (act) {
     case 'dismiss':
       hiddenMessage=JSON.stringify([state.job?.kind,state.job?.message,state.job?.status])

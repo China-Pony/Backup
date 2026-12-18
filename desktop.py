@@ -19,6 +19,8 @@ import insights
 import gallery
 import studio
 import previews
+import vision
+import vision_models
 import base64
 import virtual_albums as albums
 import task_tools
@@ -192,6 +194,7 @@ class Controller:
         self.armed = False
         self.reports = {}
         self.gallery_rows={}
+        self.vision=vision.config(pref.get('vision',{}))
         self.cache=previews.Cache(self.settings,pref)
         self.album_db = self.settings.with_name('albums.sqlite3')
         self.album_plan = self.exported = None
@@ -239,7 +242,7 @@ class Controller:
         prefs.update({k:self.state[k] for k in ('interval','batteryMin','chargingOnly','remind','alerts','limit')})
         prefs.update(profiles=self.profiles,rules=self.state['rules'],patrol=self.state['patrol'])
         prefs.update({key:self.state[key] for key in ('theme','welcome','standalone','tray','language','updates')})
-        prefs.update(previews=self.cache.config)
+        prefs.update(previews=self.cache.config,vision=self.vision)
         prefs.update(changes)
         self.settings.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.settings.with_suffix('.tmp')
@@ -582,7 +585,7 @@ class Controller:
         kind = params.get('kind')
         b.check(kind in ('refresh','scan','backup','verify','restore','test','install',
                          'audit','repair','omissions','duplicates','auto','compare','migrate',
-                         'versions','recoverVersions','purge','stats','space','album','exportAlbum','rescue','applyRescue','ruleTest','vaultSave','vaultRestore','vaultCheck'), '无效任务。')
+                         'versions','recoverVersions','purge','stats','space','album','aiRun','aiDownload','exportAlbum','rescue','applyRescue','ruleTest','vaultSave','vaultRestore','vaultCheck'), '无效任务。')
         with self.lock:
             b.check(not self.exiting and not self.busy, '请等待当前任务结束。')
             self.check_location(params)
@@ -800,6 +803,14 @@ class Controller:
         return policies.filtered(b.inventory(self.state['roots'],self.state['allFiles']),self.state['rules'])
 
     def execute(self, kind, params):
+        if kind in ('aiRun','aiDownload'):
+            b.check(self.vision['enabled'],'请先启用本地分析。')
+            report=self.reports.get('album')
+            b.check(report and report['id']==params.get('id') and report.get('_device'),'请刷新图库。')
+            if kind=='aiDownload':
+                return vision_models.install(self.settings.parent/'models',params.get('model'))
+            destinations.check(b.ROOT,report['_volume'])
+            return vision.analyze(self.settings.parent,self.vision,report,params)
         if kind in ('vaultSave','vaultRestore','vaultCheck'):
             volume=destinations.check(b.ROOT,self.volume)
             self.progress('phase',label='处理加密副本')
@@ -1140,6 +1151,17 @@ class Controller:
 
     def api(self, data):
         op = data.get('op')
+        if op=='vision':
+            with self.lock:
+                self.check_location(data)
+                b.check(not self.busy,'请等待当前任务结束。')
+                report=self.reports.get('album')
+                if data.get('action')=='save':
+                    cfg=vision.config(data)
+                    self.write_settings(vision=cfg)
+                    self.vision=cfg
+                    return cfg
+                return vision.api(self.settings.parent,self.vision,report,data)
         if op=='cache':
             with self.lock:
                 self.check_location(data)

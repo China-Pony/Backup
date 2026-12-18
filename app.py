@@ -17,6 +17,7 @@ HERE = Path(__file__).resolve().parent
 ASSETS = {'/': ('index.html','text/html'), '/app.js': ('app.js','text/javascript'),
           '/style.css': ('style.css','text/css'), '/media.svg': ('media.svg','image/svg+xml'),
           '/previews.js': ('previews.js','text/javascript'),
+          '/vision.js': ('vision.js','text/javascript'),
           '/studio.js': ('studio.js','text/javascript'),
           '/collections.js': ('collections.js','text/javascript'),
           '/language.js': ('language.js','text/javascript'), '/logo.svg': ('logo.svg','image/svg+xml')}
@@ -131,7 +132,7 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < length <= 1024 * 1024:
                 raise ValueError('请求长度错误。')
             data = json.loads(self.rfile.read(length))
-            if not isinstance(data, dict) or (length > 65536 and data.get('op') != 'collection'):
+            if not isinstance(data, dict) or (length > 65536 and data.get('op') != 'collection' and not (data.get('op')=='start' and data.get('kind')=='aiRun')):
                 raise ValueError('请求格式错误。')
             self.server.last_seen = time.monotonic()
             result = self.server.controller.api(data)
@@ -230,6 +231,9 @@ def self_test():
             if virtual_albums.read_all(connection, report)[0]['rows'] != [0]:
                 raise RuntimeError('Album index self-test failed')
     if getattr(sys,'frozen',False):
+        import vision_engine as engine
+        if not (Path(engine.cv2.data.haarcascades)/'haarcascade_eye_tree_eyeglasses.xml').is_file() or not engine.ort.get_available_providers():
+            raise RuntimeError('Analysis runtime unavailable')
         import pi_heif
         import rawpy
         if not pi_heif.libheif_info()['decoders'].get('libde265') or not rawpy.libraw_version:
@@ -244,7 +248,10 @@ def self_test():
             opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
             for route in ASSETS:
                 with opener.open('http://' + server.host + route, timeout=5) as response:
-                    if not response.read():
+                    data=response.read()
+                    if route=='/' and set(re.findall(r'<script[^>]*src="([^"]+)"',data.decode()))-ASSETS.keys():
+                        raise RuntimeError('Missing web script route')
+                    if not data:
                         raise RuntimeError('Missing asset ' + route)
         finally:
             server.shutdown()

@@ -462,3 +462,11 @@ dialog:has(#comparePhotos){width:min(96vw,1560px)}
 .seek-line input{width:100%;padding:0}
 .seek-frame:not(:empty){position:absolute;bottom:100%;transform:translateX(-50%);pointer-events:none;background:#14181d;color:white;padding:6px;border-radius:8px}
 .seek-frame canvas{display:block;width:140px}
+
+dialog:has(#visionPanel){width:min(790px,94vw)}
+#visionPanel h3{margin-top:22px}
+#visionPanel .people{max-height:180px;overflow:auto;display:flex;flex-wrap:wrap;gap:10px}
+#visionPanel .label,.aiPerson{overflow-wrap:anywhere}
+.aiPerson .actions{margin:10px 0;flex-wrap:wrap}
+.aiPerson input,.aiPerson select{max-width:100%}
+#aiImage p{white-space:pre-wrap}
