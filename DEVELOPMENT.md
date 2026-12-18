@@ -4,20 +4,22 @@
 
 ## 开发环境
 
-- Python 3.12 或 3.13。核心备份使用标准库。相册预览和 EXIF 读取需要 Pillow，可选 pillow-heif 增加 HEIC 支持。插件缺失时仍可备份原件。请在启动脚本实际使用的 Python 环境中安装。
+- Python 3.12 或 3.13。核心备份使用标准库。预览使用 Pillow、pi-heif 和 rawpy，DNG 由 LibRaw 解码。启动脚本优先使用项目下的 `.venv`，缺少解码器时仍可按原字节备份。
 - 真机操作需要 [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)。放在项目下的 `platform-tools` 目录，或把 `adb.exe` 加入 PATH。
 - 前端使用 HTML、CSS、JavaScript 和本地 SVG，无构建步骤，无外部 CDN。默认浏览器需支持原生 dialog。
 - 源码版可双击 **启动备份助手.cmd**。无自定义设置时沿用历史 F 盘默认路径，首次运行请先选择本机可用的备份目录。不要将备份写到源码树内。
 
 ```powershell
-python.exe -X utf8 -B -m unittest -v
-python.exe -X utf8 -B app.py
+python.exe -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --only-binary=:all: -r requirements.txt
+.\.venv\Scripts\python.exe -X utf8 -B -m unittest -v
+.\.venv\Scripts\python.exe -X utf8 -B app.py
 ```
 
 Windows x64 打包使用 Python 3.13、Pillow 13.0.0 和 PyInstaller 6.22.3。在干净的虚拟环境内安装依赖后，从项目根目录运行以下命令。分发时请附带项目及运行依赖的许可证和使用说明。
 
 ```powershell
-python -m pip install Pillow==13.0.0 PyInstaller==6.22.3 cryptography==51.0.1
+python -m pip install --only-binary=:all: -r requirements.txt PyInstaller==6.22.3
 python -X utf8 -B build_release.py --portable-only
 ```
 

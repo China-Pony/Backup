@@ -235,7 +235,7 @@ def execute(kind,params,sourceVolume):
             return f'已核验 {count} 项。',None
         base=fs.safe('已恢复文件')
         base.mkdir(exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=base,prefix='.pending-') as tmp:
+        with tempfile.TemporaryDirectory(dir=destinations.native(base),prefix='.pending-') as tmp:
             count=recover(folder,key,tag,Path(tmp),sourceVolume,volume)
             target=base/('vault-'+secrets.token_hex(10))
             Path(tmp).rename(target)

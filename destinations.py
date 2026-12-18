@@ -8,6 +8,20 @@ import shutil
 import stat
 
 
+def units(path):
+    """Windows limits count UTF-16 code units, including surrogate pairs."""
+    return len(str(path).encode('utf-16-le', errors='surrogatepass')) // 2
+
+
+def native(path):
+    """Internal filesystem calls only. Never accept device paths from the UI."""
+    if os.name == 'nt' and path.is_absolute() and re.fullmatch('[A-Za-z]:', path.drive):
+        if '..' in path.parts:
+            raise ValueError('路径不能包含上级目录。')
+        return Path('\\\\?\\' + str(path))
+    return path
+
+
 def parse(value):
     """Validate syntax even when a remembered USB disk is currently offline."""
     if not isinstance(value, str) or not 0 < len(value) <= 2048 or '\0' in value:
@@ -18,7 +32,7 @@ def parse(value):
     for part in path.parts[1:]:
         reserved = (os.path.isreserved(part) if hasattr(os.path, 'isreserved')
                     else PureWindowsPath(part).is_reserved())
-        if reserved or part.endswith((' ', '.')) or re.search(r'[<>:"|?*\x00-\x1f]', part):
+        if reserved or units(part)>255 or part.endswith((' ', '.')) or re.search(r'[<>:"|?*\x00-\x1f]', part):
             raise ValueError('路径中有 Windows 不支持的名称：' + part)
     return path
 
@@ -58,7 +72,7 @@ def check(path, expected=None):
         raise ValueError('此盘符对应的磁盘已更换。请重新选择保存位置并核对备份。')
     for folder in [*reversed(path.parents), path]:
         try:
-            info = folder.lstat()
+            info = native(folder).lstat()
         except FileNotFoundError:
             break
         if stat.S_ISLNK(info.st_mode) or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:

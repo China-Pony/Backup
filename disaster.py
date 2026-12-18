@@ -169,10 +169,10 @@ def apply(root,other,old,new,work,mode,volume,sourceVolume):
         base.mkdir(exist_ok=True)
         total=sum(src.stat().st_size for _,src,*_ in work)
         b.check(shutil.disk_usage(root).free>total+100000000,'剩余空间不足。')
-        with tempfile.TemporaryDirectory(dir=base,prefix='.pending-') as tmp:
+        with tempfile.TemporaryDirectory(dir=destinations.native(base),prefix='.pending-') as tmp:
             for name,src,digest,previous,modified in work:
                 fs.validate(name)
-                fs.safe(src.relative_to(other or root).as_posix(),other or root)
+                fs.safe(destinations.native(src).relative_to(destinations.native(other or root)).as_posix(),other or root)
                 dest=Path(tmp)/name
                 dest.parent.mkdir(exist_ok=True,parents=True)
                 with dest.open('xb') as f:

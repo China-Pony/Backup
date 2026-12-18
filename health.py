@@ -69,6 +69,22 @@ def report(data, smart, notice):
     risk = bool(notice or data['status'] != 'Healthy' or passed is False or hot or data['events']
                 or data['errors'] or any(attrs.get(k) for k in (5,187,197,198))
                 or nvme.get('critical_warning') or nvme.get('media_errors'))
-    return dict(**data, temperature=temp, powerHours=smart.get('power_on_time',{}).get('hours',data['hours']),
+    reasons = []
+    if passed is False:
+        reasons.append('SMART 总体检查未通过')
+    if data['events']:
+        reasons.append(f"最近的 Windows 日志中有 {data['events']} 条磁盘异常记录")
+    if data['errors'] or nvme.get('media_errors'):
+        reasons.append('检测到未纠正的读取错误或介质错误')
+    if nvme.get('critical_warning'):
+        reasons.append('NVMe 严重警告')
+    for key in (5, 187, 197, 198):
+        if attrs.get(key):
+            reasons.append(f'SMART {key} {ATTR[key]}原始值为 {attrs[key]}')
+    if hot:
+        reasons.append(f'当前温度 {temp} °C，达到提醒值 55 °C')
+    if data['status'] != 'Healthy':
+        reasons.append('Windows 磁盘状态异常')
+    return dict(**data, reasons=reasons, temperature=temp, powerHours=smart.get('power_on_time',{}).get('hours',data['hours']),
                 smart=passed, attributes=values, risk=risk, hot=hot, notice=notice,
                 checked=time.strftime('%Y-%m-%d %H:%M:%S'))

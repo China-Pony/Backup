@@ -1,5 +1,6 @@
 """Read-only photo album. Never accept image paths from the client."""
 import base64
+from contextlib import contextmanager, nullcontext
 from datetime import datetime
 import io
 import json
@@ -17,10 +18,14 @@ except ImportError:
     Image = None
 else:
     try:
-        import pillow_heif
-        pillow_heif.register_heif_opener()
+        import pi_heif as heif
     except ImportError:
-        pass
+        try:
+            import pillow_heif as heif
+        except ImportError:
+            heif = None
+    if heif:
+        heif.register_heif_opener()
 
 decoders = threading.BoundedSemaphore(2)
 
@@ -32,9 +37,44 @@ def photo_path(entry):
     return path
 
 
+raw_decoder = threading.Lock()
+
+
+@contextmanager
+def open_pixels(path, full=False, source=None):
+    if path.suffix.lower() != '.dng':
+        with Image.open(source or path) as im:
+            yield im
+        return
+    # A phone DNG may contain no embedded JPEG. Let LibRaw apply orientation once.
+    with raw_decoder, (nullcontext(source) if source else path.open('rb')) as stream:
+        b.check(os.fstat(stream.fileno()).st_size <= 256*1024**2, 'DNG 文件过大。')
+        import rawpy
+        with rawpy.imread(stream) as raw:
+            sizes = raw.sizes
+            b.check(0 < sizes.raw_width * sizes.raw_height <= 85000000, 'DNG 尺寸过大。')
+            rgb = raw.postprocess(half_size=not full, use_camera_wb=True, output_bps=8)
+        with Image.fromarray(rgb) as im:
+            del rgb
+            yield im
+
+
+@contextmanager
+def metadata(path):
+    if path.suffix.lower() == '.dng':
+        # Access the TIFF IFD without demosaicing the sensor data.
+        with path.open('rb') as stream:
+            info = Image.Exif()
+            info.load_from_fp(stream)
+            sub = info.get_ifd(34665) if 34665 in info else {}
+            yield info, 'DNG', sub.get(40962) or info.get(256), sub.get(40963) or info.get(257)
+    else:
+        with Image.open(path) as im:
+            yield im.getexif(), im.format, im.width, im.height
+
+
 def capture(path):
-    with Image.open(path) as im:
-        info = im.getexif()
+    with metadata(path) as (info, _, _, _):
         details = info.get_ifd(34665) if 34665 in info else {}
         stamp = details.get(36867) or info.get(36867) or details.get(36868)
         if stamp:
@@ -125,7 +165,7 @@ def render(path, large):
     with decoders:
         b.check(Image is not None, '本机缺少 Pillow，无法显示缩略图。')
         try:
-            with Image.open(path) as im:
+            with open_pixels(path) as im:
                 b.check(im.width * im.height <= 85000000,'照片尺寸过大。')
                 edge = 1920 if large else 360
                 im.thumbnail((edge, edge))
@@ -133,7 +173,11 @@ def render(path, large):
                 out = io.BytesIO()
                 frame.save(out, 'JPEG', quality=90 if large else 78)
                 return dict(data=base64.b64encode(out.getvalue()).decode('ascii'))
+        except ImportError as exc:
+            raise ValueError('缺少 DNG 解码组件，请使用最新版或安装 rawpy。') from exc
         except Exception as exc:
+            if path.suffix.lower() == '.png':
+                raise ValueError('无法解码 PNG，请检查文件格式和完整性。预览失败不会改动原件。') from exc
             raise ValueError('此照片暂不支持预览或内容异常。') from exc
 
 def detail_image(path):
@@ -141,7 +185,7 @@ def detail_image(path):
     with decoders:
         b.check(Image is not None, '本机缺少 Pillow，无法放大预览。')
         try:
-            with path.open('rb') as stream, Image.open(stream) as im:
+            with path.open('rb') as stream, open_pixels(path, full=True, source=stream) as im:
                 b.check(im.width * im.height <= 85000000, '照片尺寸过大。')
                 if im.format in ('JPEG', 'PNG', 'WEBP') and os.fstat(stream.fileno()).st_size <= 96*1024**2:
                     stream.seek(0)
@@ -154,7 +198,7 @@ def detail_image(path):
 
 
 def signature(path):
-    with decoders, Image.open(path) as im:
+    with decoders, open_pixels(path) as im:
         b.check(im.width*im.height<=85000000,'照片尺寸过大。')
         im.thumbnail((256,256))
         frame=ImageOps.exif_transpose(im).convert('RGB')
@@ -198,10 +242,11 @@ def cluster(signatures):
 def details(path):
     b.check(Image,'当前缺少 Pillow。')
     try:
-        with decoders, Image.open(path) as im:
-            data=im.getexif()
+        with decoders, metadata(path) as (data, fmt, width, height):
             sub=data.get_ifd(34665) if 34665 in data else {}
-            rows=[['格式',im.format or '未知'],['分辨率',f'{im.width} × {im.height}']]
+            rows=[['格式',fmt or '未知']]
+            if width and height:
+                rows.append(['分辨率',f'{width} × {height}'])
             for key,label in [(271,'厂商'),(272,'相机型号'),(42036,'镜头'),(36867,'拍摄时间'),
                               (33434,'曝光时间'),(33437,'光圈'),(34855,'ISO'),(37386,'焦距'),
                               (41989,'等效焦距'),(274,'方向'),(305,'软件')]:

@@ -308,6 +308,10 @@ function applyTheme(){
   document.documentElement.classList.toggle('dark',state?.theme==='dark'||(state?.theme==='system'&&systemDark.matches))
 }
 systemDark.addEventListener('change',applyTheme)
+function diskRisk(h) {
+  const detail=h?.reasons?.join('。')
+  return (detail?detail+'。':'备份盘存在风险记录。')+'请保留手机原件，优先选用健康磁盘。'
+}
 function paint() {
   applyTheme()
   const s = state,
@@ -332,7 +336,7 @@ function paint() {
   const notices =
     (s.logError?'<p class="alert error">'+esc(s.logError)+'</p>':'') +
     (s.due ? `<div class="alert">${icon('clock')}<div class="grow">${s.activity.backup?'距离上次成功备份已超过 '+s.remind+' 天。':'此位置暂无成功备份记录。'}请安排备份。</div></div>` : '') +
-    (s.health?.risk && !s.volumeNotice ? `<div class="alert warning">${icon('info')}<div class="grow">备份盘存在风险记录，建议先检查硬盘健康。</div>${button('health','健康详情','link','more',disabled())}</div>` : '') +
+    (s.health?.risk && !s.volumeNotice ? `<div class="alert warning">${icon('info')}<div class="grow">${esc(diskRisk(s.health))}</div>${button('health','健康详情','link','more',disabled())}</div>` : '') +
     (s.diskIssue ? `<div class="alert error">${icon('info')}<div class="grow">${esc(s.diskIssue)}</div>${button('changeDrive', '更改位置', 'link', '', disabled())}</div>` : '') +
     (s.volumeNotice ? `<div class="alert warning">${icon('info')}<div class="grow">${esc(s.volumeNotice)}</div>${button('health','健康详情','link','more',disabled())}</div>` : '') +
     (s.problem ? `<div class="alert error">备份记录读取失败，${esc(s.problem)}</div>` : '') +
@@ -475,6 +479,8 @@ function preview() {
  ${button('freshScan', '忽略断点，重新计算整包传输', 'link', '', disabled())}</div>`
  : state.resumeHint ? `<div class="resume-note">${p.fresh ? '本次忽略断点，将重新传输未完成的包。原断点保留。' : '没有与本次清单匹配的可用断点。请检查手机和所选目录，旧断点会保留。'}</div>` : ''}
  <details ${p.summary.some((r) => !r.seen) ? 'open' : ''}><summary>查看目录明细</summary>${p.summary.map((r) => `<div class="between entry"><div class="grow">${esc(r.root)}</div><small>${r.seen ? num(r.count) + ' 个 · ' + size(r.size) + ' · USB ' + size(r.usb) : '目录不可用'}${r.absent ? (mirror ? ' · 移出 ' : ' · 保留 ') + num(r.absent) + ' 个' : ''}</small></div>`).join('')}</details>
+ ${state.health?.risk || state.volumeNotice ? `<p class="alert error space">${esc(state.health?.risk?diskRisk(state.health):state.volumeNotice)}${button('changeDrive','更换位置','secondary','',disabled())}</p>` : ''}
+ ${p.longPaths ? `<p class="alert warning space">${num(p.longPaths)} 项的临时或最终路径较长，助手会使用 Windows 扩展路径。为方便在其他软件中打开，建议使用较短的备份根目录。</p>` : ''}
  ${p.warning ? `<div class="alert error space">${esc(p.warning)}</div>` : ''}
  ${p.actions && !state.busy?`<label class="pick"><input type="checkbox" id="shutdown" data-preview="${esc(p.id)}">仅本次备份成功后倒计时 120 秒关机</label><div class="sub">请保持页面打开。当前接收速度${state.limit?'上限 '+state.limit+' MB/s':'不限'}。${button('prefs','传输与通知','link')}</div>`:''}
  <div class="actions space">${button('backup', startLabel, 'primary', 'archive', p.warning || !p.actions || state.busy ? 'disabled' : '')}${button('scan', '重新扫描', 'secondary', 'refresh', disabled())}</div></section>`
@@ -1007,7 +1013,7 @@ async function healthPanel(fresh=false) {
   if (!$('dialog').open || !['硬盘健康','Drive health'].includes($('#dialog-title').textContent)) return
   const values={'Windows 状态':h.status,'SMART 总体状态':h.smart==null?'未获取':h.smart?'通过':'未通过','温度':h.temperature==null?'未获取':h.temperature+' °C','通电时间':h.powerHours==null?'未获取':h.powerHours+' 小时','未纠正读取错误':h.errors??'未获取',...h.attributes}
   showDialog('硬盘健康',`<b>${esc(state.drive)} · 物理磁盘 ${h.number} · ${esc(h.model)}</b><p class="sub">${esc(h.checked)} · 页面打开时约每 5 分钟更新</p>
-   ${h.risk?`<p class="alert error">存在风险记录。${h.hot?'当前温度达到提醒值 55 °C。':''}${esc(h.notice)}</p>`:''}
+   ${h.risk?`<p class="alert error">${esc(diskRisk(h))}${esc(h.notice)}</p>`:''}
    ${Object.entries(values).map(([k,v])=>`<div class="between health-row"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('')}
    <p class="sub">近 30 天磁盘事件 7 / 51 / 153 中，最近 500 条按磁盘编号匹配 ${h.events} 条。编号可能复用。${esc(h.recent.join('，'))}</p>
    <p class="sub">部分硬盘或权限下数据不完整。通过总体检查仍可能存在错误。</p><div class="actions">${button('healthRefresh','重新读取','primary','refresh')}</div>`)

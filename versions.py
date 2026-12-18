@@ -11,6 +11,7 @@ import time
 
 import backup as b
 import folder_store as fs
+import destinations
 import resume
 
 
@@ -18,7 +19,7 @@ TAG = re.compile(r'\d{8}-\d{6}-[0-9a-f]{10}(?:-未提交)?')
 
 
 def bin_entries(root):
-    base = fs.safe(fs.BIN,root)
+    base = destinations.native(fs.safe(fs.BIN,root))
     if not base.exists():
         return
     def walk(folder, prefix):
@@ -115,7 +116,7 @@ def apply(report,params):
         b.check(shutil.disk_usage(base).free > total+100000000,'恢复空间不足。')
         b.notify('phase',label='另存并回读历史版本',size=total)
         done=0
-        with tempfile.TemporaryDirectory(dir=base,prefix='.pending-') as tmp:
+        with tempfile.TemporaryDirectory(dir=destinations.native(base),prefix='.pending-') as tmp:
             for row in rows:
                 path=path_for(row)
                 dest=Path(tmp)/(row['tag'] or fs.LIVE)/row['name']

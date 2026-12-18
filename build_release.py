@@ -26,7 +26,8 @@ def build(output, *, portable_only=False):
     with tempfile.TemporaryDirectory() as d:
         root=Path(d)
         run(sys.executable,'-m','PyInstaller','--clean','--noconfirm','--windowed','--onedir',
-            '--noupx','--name','Backup','--add-data',str(ROOT/'web')+':web','--specpath',d,
+            '--noupx','--exclude-module','pillow_heif','--collect-binaries','rawpy',
+            '--name','Backup','--add-data',str(ROOT/'web')+':web','--specpath',d,
             '--distpath',root/'dist','--workpath',root/'work','--log-level','WARN','app.py')
         folder=root/'dist/Backup'
         for name in ('LICENSE','使用说明.md','README.en.md'):
@@ -34,10 +35,13 @@ def build(output, *, portable_only=False):
         licenses=folder/'licenses'
         licenses.mkdir()
         shutil.copy(Path(sys.base_prefix)/'LICENSE.txt',licenses/'Python.txt')
-        for name in ('Pillow','PyInstaller','cryptography','cffi','pycparser'):
+        for name in ('Pillow','PyInstaller','cryptography','cffi','pycparser','pi-heif','rawpy','numpy'):
             for p in metadata.files(name):
                 if '.dist-info/licenses/' in str(p):
-                    shutil.copy(p.locate(),licenses/(name+'-'+p.name))
+                    rel=str(p).split('.dist-info/licenses/',1)[1]
+                    target=licenses/name/rel
+                    target.parent.mkdir(parents=True,exist_ok=True)
+                    shutil.copy(p.locate(),target)
         out=output/f'Backup-{tag}-windows-x64.zip'
         with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as archive:
             for p in sorted(folder.rglob('*')):

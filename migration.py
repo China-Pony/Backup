@@ -100,7 +100,7 @@ def compare(params):
             elif name.endswith('.tar') and name.startswith(('pack-','photos-')):
                 # Only replace an archive identified by its matching manifest.
                 meta=dst.with_suffix('.json') if name.startswith('photos-') else dst.parent/'manifest.json'
-                relative=meta.relative_to(target).as_posix()
+                relative=destinations.native(meta).relative_to(destinations.native(target)).as_posix()
                 trusted=fs.safe(relative,target)
                 action=('替换并保留旧版' if trusted.is_file() and
                         fs.file_hash(trusted)==fs.file_hash(fs.safe(relative)) else '冲突')

@@ -309,4 +309,4 @@ def export(path, report, preview):
         if staging.exists():
             destinations.check(staging, volume)
             if os.path.samestat(identity, staging.stat()):
-                shutil.rmtree(staging)
+                shutil.rmtree(destinations.native(staging))

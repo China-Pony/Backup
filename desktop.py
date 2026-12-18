@@ -132,7 +132,7 @@ def recover(record, index):
     dest.mkdir(exist_ok=True)
     b.check(shutil.disk_usage(dest).free > size + 100_000_000, '恢复空间不足。')
     b.notify('phase', label='校验并恢复文件', size=size if meta.get('native') else meta['bytes'])
-    with tempfile.TemporaryDirectory(dir=dest, prefix='.pending-') as temp:
+    with tempfile.TemporaryDirectory(dir=destinations.native(dest), prefix='.pending-') as temp:
         stage = Path(temp)
         with (stage/leaf).open('xb') as out:
             if meta.get('native'):
@@ -949,6 +949,9 @@ class Controller:
             plan = files.Plan(rows, device, roots, self.state['allFiles'], self.state['mode'], fresh,
                               rules=self.state['rules'],verify_all=self.effective_check()=='original')
             delta, new = plan.delta, plan.new
+            # Include both the transport staging tree and the final Explorer path.
+            overhead=destinations.units(b.ROOT / '.resume-00000000' / 'files-00000000')+1
+            long_paths=sum(overhead+destinations.units(row[0])>=260 for row in delta)
             summary = []
             for root in roots:
                 group = [r for r in delta if r[0].startswith(root + '/')]
@@ -962,7 +965,7 @@ class Controller:
                 volume = None
             with self.lock:
                 self.preview = (device, rows, volume, plan)
-                self.update(preview=dict(id=secrets.token_hex(12), count=len(delta), size=b.total(delta),
+                self.update(preview=dict(id=secrets.token_hex(12), longPaths=long_paths, count=len(delta), size=b.total(delta),
                                          usbBytes=b.total(plan.usb), usbCount=len(plan.usb),
                                          copies=len(plan.copies), renames=len(plan.renames),
                                          moveBytes=b.total(plan.rename_rows),localWork=plan.local_work,

@@ -51,8 +51,12 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Referrer-Policy', 'no-referrer')
         self.send_header('Content-Security-Policy',
                          "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'none'")
-        self.end_headers()
-        self.wfile.write(data)
+        try:
+            self.end_headers()
+            self.wfile.write(data)
+        except ConnectionError:
+            # Browsers cancel outstanding thumbnail requests when a view closes.
+            self.close_connection = True
 
     def stream(self,album,index):
         if (self.headers.get('Sec-Fetch-Site','same-origin')!='same-origin'
@@ -223,6 +227,11 @@ def self_test():
         with virtual_albums.database(db) as connection:
             if virtual_albums.read_all(connection, report)[0]['rows'] != [0]:
                 raise RuntimeError('Album index self-test failed')
+    if getattr(sys,'frozen',False):
+        import pi_heif
+        import rawpy
+        if not pi_heif.libheif_info()['decoders'].get('libde265') or not rawpy.libraw_version:
+            raise RuntimeError('HEIC/DNG decoder unavailable')
     Image.init()
     if 'JPEG' not in Image.OPEN:
         raise RuntimeError('JPEG support unavailable')

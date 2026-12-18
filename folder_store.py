@@ -25,6 +25,7 @@ JOURNAL = '.folder-transaction.json'
 def validate(name):
     b.check(b.valid_folder(name), '备份路径无效。')
     for part in name.split('/'):
+        b.check(destinations.units(part)<=255, '文件或目录名超过 Windows 的单段长度限制，请先改名：'+name)
         reserved = (os.path.isreserved(part) if hasattr(os.path, 'isreserved')
                     else PureWindowsPath(part).is_reserved())
         b.check(not reserved and not part.endswith((' ', '.'))
@@ -36,6 +37,8 @@ def safe(name, root=None):
     """All destinations are under the dedicated root, without reparse hops."""
     validate(name)
     path = b.ROOT if root is None else root
+    if destinations.units(path/name) >= 240:
+        path = destinations.native(path)
     b.check(not path.is_symlink() and not path.is_junction(), '备份根目录不能是链接。')
     for part in name.split('/'):
         path = path / part
@@ -133,7 +136,7 @@ def verify(meta, index=1, count=1):
 
 def local_tree(root=None):
     files, dirs = {}, set()
-    base = safe(LIVE,root)
+    base = destinations.native(safe(LIVE,root))
     if not base.exists():
         return files, dirs
     b.check(base.is_dir(), '当前备份路径不是目录。')
@@ -546,7 +549,7 @@ def reuse_files(plan):
     for batch in b.groups(plan.copy_rows,b.PART_LIMIT):
         b.room(batch)
         updates = {}
-        with tempfile.TemporaryDirectory(dir=b.ROOT, prefix='.pending-copy-') as tmp:
+        with tempfile.TemporaryDirectory(dir=destinations.native(b.ROOT), prefix='.pending-copy-') as tmp:
             stage = Path(tmp)
             for name,size,stamp in batch:
                 source = plan.copies[name]
@@ -629,7 +632,7 @@ def run(plan, check_mode):
             if b.WIRELESS:
                 b.check(b.connect()==plan.device,'无线设备身份已改变。')
             strict = continuing or check_mode == 'original' or plan.mode == 'mirror'
-            with tempfile.TemporaryDirectory(dir=point.folder, prefix='files-') as tmp:
+            with tempfile.TemporaryDirectory(dir=destinations.native(point.folder), prefix='files-') as tmp:
                 materialize(plan, point, Path(tmp), strict, strict or check_mode != 'fast')
             for path in (point.path, point.folder/'progress.json', point.folder/'batch.json'):
                 path.unlink()
