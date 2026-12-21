@@ -11,6 +11,10 @@ Back up photos, videos and associated files to a Windows folder. Original bytes 
 3. Set up Google Platform Tools, connect one phone over USB, enable USB debugging and approve your computer. Only readable shared storage is available. Download cloud-only originals before scanning.
 4. Select phone folders and a dedicated destination. Scan, review the changes and start the backup. Keep the phone connected until verification finishes. If interrupted, reconnect the same device and scan again.
 
+## Background operation
+
+Backup uses a WebView2 window when available and falls back to your browser. Pausing the page no longer expires the local service. After a worker crash, review schedules before resuming them in the recovered session. Scan again to resume interrupted transfers. Preserve the `window`, `_internal` and `.local` folders. Gallery filters and the last view are stored locally in plain text in `.local/window.json`.
+
 ## Personal albums
 
 Open the gallery with your backup selected. Inspect thumbnails, zoom and pan photos at full resolution or play a video, then select items across pages. Create an album or add to an existing one. Removing items or deleting an album changes only the local references in `.local/albums.sqlite3`. Keep this file when upgrading.

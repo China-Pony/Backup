@@ -1,6 +1,6 @@
 'use strict'
 const $ = (s) => document.querySelector(s)
-const session = location.hash.slice(1) || sessionStorage.getItem('key')
+const session = /^#[0-9a-f]{64}$/.test(location.hash) ? location.hash.slice(1) : sessionStorage.getItem('key')
 sessionStorage.setItem('key', session)
 history.replaceState(null, '', '/')
 const paths = {
@@ -127,15 +127,27 @@ const empty = (heading, desc) => `<div class="empty">
 <path d="M41 39h11" stroke="#75a99a" stroke-width="3" stroke-linecap="round"/>
 </svg><h3>${heading}</h3><p>${desc}</p></div>`
 async function call(op, data = {}) {
-  const r = await fetch('/api', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Session': session },
-    body: JSON.stringify({ op, locationId: state?.locationId, ...data }),
-  })
-  if(r.ok&&op==='detailImage') return r.blob()
-  const body = await r.json()
-  if (!r.ok) throw Error(body.error || '会话已过期，请重新双击启动备份助手。')
-  return body
+  const timeout={state:15000,ping:20000,probe:3000,windowState:5000,report:60000}[op]
+  const controller=new AbortController()
+  const timer=timeout?setTimeout(()=>controller.abort(),timeout):null
+  try{
+    const r=await fetch('/api',{
+      method:'POST',signal:controller.signal,keepalive:op==='windowEvent'||op==='windowState'||
+        (op==='collection'&&data.action==='draft'&&data.selection?.length<40000),
+      headers:{'Content-Type':'application/json','X-Session':session,'X-Window':windowId},
+      body:JSON.stringify({op,locationId:state?.locationId,...data})
+    })
+    if(r.status===403)throw issue('session','会话已失效，请重新打开备份助手。')
+    if(r.ok&&op==='detailImage')return await r.blob()
+    const body=await r.json()
+    if(!r.ok)throw issue('http',body.error||'本地接口返回异常。')
+    return body
+  }catch(e){
+    if(e.kind)throw e
+    if(e.name==='AbortError')throw issue('timeout','等待本地服务响应超时。')
+    if(e.name==='SyntaxError')throw issue('http','本地服务返回的数据格式异常。')
+    throw issue('transport','与本地服务通信失败，请先确认操作结果。')
+  }finally{clearTimeout(timer)}
 }
 function toast(msg) {
   const node = $('dialog').open ? $('#feedback') : $('#toast')
@@ -178,10 +190,12 @@ function updatePower(s) {
 }
 function go(next) {
   openMenu(false)
+  restorePage=null
   view = next
   revision = ''
   paint()
   window.scrollTo(0, 0)
+  storePage()
   if (next==='gallery' && !state.album && !state.busy) start('album',{videos:true}).catch(e=>toast(e.message))
   if (next==='stats' && !state.stats && !state.busy) start('stats').catch(e=>toast(e.message))
 }
@@ -202,6 +216,7 @@ async function update(op = 'state', data = {}) {
     aiResult=null
     if($('#visionPanel')) close()
     clearTimeout(draftTimer)
+    draftTimer=null
     if($('#studioEdit,#comparePhotos,#catalogFile')) close()
     resetPicked()
     collectionId=addingId=''
@@ -211,6 +226,8 @@ async function update(op = 'state', data = {}) {
     if ($('#largePhoto')) close()
   }
   state = next
+  await loadPage(stamp)
+  if(stamp!==serial)return
   setLanguage(state.language)
   if(state.updates&&!checkedRelease&&!state.busy){
     checkedRelease=true
@@ -235,6 +252,7 @@ async function update(op = 'state', data = {}) {
     dashboard=report
     revision=''
   }
+  applyPage()
   paint()
   if (!state.busy && !pendingReportOpen && wanted && state.job?.status==='success' &&
       state.job.kind===wanted.kind && !$('dialog').open) {
@@ -245,18 +263,25 @@ async function update(op = 'state', data = {}) {
   }
 }
 async function poll() {
+  if(polling||pending||closedApp)return
+  polling=true
+  const force=wakeSoon||pollErrors>0
+  wakeSoon=false
   try {
-    if (!pending) await update(!state || state.busy || $('#picker') ? 'state' : 'ping')
+    await update(force||!state||state.busy||$('#picker')?'state':'ping')
+    if(pollErrors){pollErrors=0;linkNotice('','')}
+    storePage()
     if (state?.storage && !state.busy && !pending && (monitorId!==state.locationId || Date.now()>monitorAt)) {
       monitorId=state.locationId
       monitorAt=Date.now()+301000
       call('health').catch(()=>{})
     }
   } catch (e) {
-    noticeMarkup=null
-    $('#notice').innerHTML='<div class="alert error">本地连接已断开，正在重试。若无法恢复，请重新打开备份助手。</div>'
+    await pollFailure(e)
+  } finally {
+    polling=false
+    if(!pending)schedulePoll(wakeSoon?0:pollErrors?Math.min(12000,800*2**Math.min(pollErrors,4)):state?.busy?550:2800)
   }
-  pollTimer = setTimeout(poll, state?.busy ? 550 : 2800)
 }
 let monitorId='', monitorAt=0
 async function action(op, data = {}) {
@@ -266,8 +291,7 @@ async function action(op, data = {}) {
     await update(op, data)
   } finally {
     pending = false
-    clearTimeout(pollTimer)
-    pollTimer = setTimeout(poll, 450)
+    schedulePoll(450)
   }
 }
 function start(kind, extra = {}) {
@@ -339,6 +363,7 @@ function paint() {
   if (s.busy) hiddenMessage=''
   const report = j?.message && !s.busy && hiddenMessage!==messageKey && (j.status!=='success' || !['stats','album','versions'].includes(j.kind))
   const notices =
+    (s.recoveryHold?`<div class="alert warning"><span class="grow">后台已恢复，未重做上次操作。自动计划已暂停。若备份中断，请重新扫描并确认续传。</span>${button('reviewRecovery','核对计划','secondary','',disabled())}</div>`:'')+
     (s.logError?'<p class="alert error">'+esc(s.logError)+'</p>':'') +
     (s.due ? `<div class="alert">${icon('clock')}<div class="grow">${s.activity.backup?'距离上次成功备份已超过 '+s.remind+' 天。':'此位置暂无成功备份记录。'}请安排备份。</div></div>` : '') +
     (s.health?.risk && !s.volumeNotice ? `<div class="alert warning">${icon('info')}<div class="grow">${esc(diskRisk(s.health))}</div>${button('health','健康详情','link','more',disabled())}</div>` : '') +
@@ -377,7 +402,7 @@ function paint() {
     view,
     s.connection,
     s.phone,
-    s.locationId,s.wireless,s.language,s.updates,s.theme,s.welcome,s.standalone,s.tray,s.trayStatus,s.patrol,s.rules,
+    s.locationId,s.wireless,s.language,s.updates,s.theme,s.welcome,s.standalone,s.tray,s.trayStatus,s.windowMode,s.recoveryHold,s.patrol,s.rules,
     s.album,s.alerts,s.limit,s.stats,s.space,s.autoNote,s.interval,s.chargingOnly,s.batteryMin,s.remind,s.activity,
     s.audit, s.omissions, s.duplicates, s.automatic, s.health?.checked, s.transfer, s.versions,
     s.storage?.exists,
@@ -826,10 +851,12 @@ function settingsPage(){
   const s=state
   return `<div class="tool-grid"><section class="panel"><h2>外观与窗口</h2>
     ${toolRow('photo','界面主题','所选主题会保存在本机。',selectList('theme','界面主题',[['system','跟随系统'],['light','浅色'],['dark','深色']],s.theme))}
-    <label class="pick"><input id="standalone" type="checkbox" ${s.standalone?'checked':''}>优先使用 Edge 独立窗口</label>
-    <p class="sub">下次打开时生效，未安装 Edge 时使用默认浏览器。</p>
+    <label class="pick"><input id="standalone" type="checkbox" ${s.standalone?'checked':''}>优先使用 WebView2 原生窗口</label>
+    <p class="sub">下次启动时生效。原生窗口不可用时改用默认浏览器。</p>
     <label class="pick"><input id="tray" type="checkbox" ${s.tray?'checked':''}>关闭窗口后继续在系统托盘运行</label>
     <p class="sub">${esc(s.trayStatus)} 仅运行你已开启的计划，右键托盘图标可退出。关机倒计时需要保持窗口打开。</p>
+    <div class="between space"><small>当前使用 ${s.windowMode==='native'?'WebView2 原生窗口':'浏览器兼容模式'}</small>
+      ${button('exitApp','退出助手','secondary','',disabled())}</div>
     </section><section class="panel"><h2>常用设置</h2>
     ${toolRow('shield','备份策略','管理手机、排除规则和巡检。',button('policyPanel','管理','secondary','',disabled()))}
     ${toolRow('clock','自动备份',s.automatic?'已开启':'已关闭',button('autoSettings','计划与提醒','secondary','',disabled()))}
@@ -1367,6 +1394,11 @@ async function handle(act, i) {
   }
   if(act.startsWith('ai'))return aiHandle(act,i)
   switch (act) {
+    case 'retryLink':return wakePage()
+    case 'exitApp':return showDialog('退出助手','<p>所有窗口和托盘服务将停止。下次可双击程序重新打开。</p>'+button('close','返回')+button('exitConfirmed','确认退出','primary'))
+    case 'exitConfirmed':return exitApp()
+    case 'reviewRecovery':return showDialog('恢复前确认',`<p>自动备份${state.automatic?'已开启，恢复后可能立即执行':'已关闭'}。定期巡检${state.patrol?'每 '+state.patrol+' 天执行':'已关闭'}。上次的手动操作不会重做。</p>${button('close','暂不恢复')}${button('resumeSchedules','确认并继续','primary')}`)
+    case 'resumeSchedules':await action('resumeSchedules');return close()
     case 'dismiss':
       hiddenMessage=JSON.stringify([state.job?.kind,state.job?.message,state.job?.status])
       return paint()
@@ -1846,6 +1878,7 @@ document.addEventListener('change', (e) => {
   if (e.target.id === 'allFiles') allFiles = e.target.checked
 })
 $('dialog').addEventListener('close', () => {
+  if ($('dialog').open) return // a queued close must not clear a newly opened picker
   previewRows=[]
   if (imageUrl) URL.revokeObjectURL(imageUrl)
   pcRequest++
@@ -1853,7 +1886,5 @@ $('dialog').addEventListener('close', () => {
   loading = false
   $('#dialogBody').replaceChildren()
 })
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden && !pending) update('state').catch((e) => toast(e.message))
-})
+observeWindow()
 poll()

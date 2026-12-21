@@ -536,13 +536,14 @@ class Controller:
             self.phone(required=False)
             if self.state['connection'] == 'offline':
                 self.auto_seen = False
-            if self.state['connection']=='online' and self.auto_device and not self.power.pending:
+            if not self.state.get('recoveryHold') and self.state['connection']=='online' and self.auto_device and not self.power.pending:
                 self.trigger_auto()
             if self.preview and (self.state['connection'] != 'online' or self.preview[0] != self.connected):
                 self.preview = None
                 self.update(preview=None)
 
-            self.trigger_patrol()
+            if not self.state.get('recoveryHold'):
+                self.trigger_patrol()
 
     def trigger_patrol(self):
         days=self.state['patrol']
@@ -1237,6 +1238,12 @@ class Controller:
                 return dict(setup=release['setup'])
             finally:
                 self.updating.release()
+        if op=='resumeSchedules':
+            with self.lock:
+                self.check_location(data)
+                b.check(not self.busy and self.state.get('recoveryHold'),'当前无法恢复计划。')
+                self.update(recoveryHold=False)
+                return self.snapshot()
         if op=='appearance':
             with self.lock:
                 self.check_location(data)

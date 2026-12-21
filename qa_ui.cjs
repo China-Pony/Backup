@@ -214,10 +214,14 @@ async function check() {
     await page.setViewportSize({width:1440,height:960})
     await page.selectOption('#photoFilter','videos')
     await click('exportCollection')
+    await page.waitForFunction(()=>!!pcFolder&&!!document.querySelector('#pcPicker'))
     await page.fill('#pcPath',process.env.TEST_EXPORT)
     await click('pcGo')
     await page.check('#collectionTree')
-    await click('pcSave')
+    try { await click('pcSave') } catch (error) {
+      console.error('Destination picker',errors,await page.locator('#pcContents').innerText(),await page.locator('#feedback').innerText())
+      throw error
+    }
     await page.locator('#collectionExport').waitFor()
     assert.match(await page.locator('#collectionExport').innerText(),/2 张照片 · 1 个视频/)
     await layout('album export')

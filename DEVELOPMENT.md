@@ -7,6 +7,7 @@
 - Python 3.12 或 3.13。核心备份使用标准库。预览使用 Pillow、pi-heif 和 rawpy，DNG 由 LibRaw 解码。启动脚本优先使用项目下的 `.venv`，缺少解码器时仍可按原字节备份。
 - 真机操作需要 [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)。放在项目下的 `platform-tools` 目录，或把 `adb.exe` 加入 PATH。
 - 前端使用 HTML、CSS、JavaScript 和本地 SVG，无构建步骤，无外部 CDN。默认浏览器需支持原生 dialog。
+- Windows x64 源码版可先运行 `python -B build_window.py` 生成 `build/window`。脚本下载固定版本的 WebView2 SDK，校验 SHA-256 后使用系统 .NET Framework 4.x 的 csc.exe 编译。发布构建自动执行此步骤。未编译或缺少 WebView2 运行时会使用浏览器。
 - 源码版可双击 **启动备份助手.cmd**。无自定义设置时沿用历史 F 盘默认路径，首次运行请先选择本机可用的备份目录。不要将备份写到源码树内。
 
 ```powershell
@@ -25,6 +26,10 @@ python -X utf8 -B build_release.py --portable-only
 
 打包脚本会检查 ZIP 并解压运行自检，覆盖本地网页资源、加密和相册索引。安装 Inno Setup 6 后，去掉 `--portable-only` 可同时构建安装程序。
 
+## 窗口恢复测试
+
+本机先编译原生窗口，运行 `python -B qa_window.py`。它会强制结束隔离测试实例的窗口和后台，校验重启次数、计划暂停和正常退出。配置下文的 Edge 测试环境后，运行 `python -B qa_lifecycle.py --long`，暂停页面脚本 246 秒，检查后台实测请求间隔、恢复、选片草稿与故障提示。省略 --long 可快速检查。
+
 ## 界面设计和回归测试
 
 各页的布局选择和复测重点见 [界面设计审查](界面设计审查.md)。可选的前端测试需要 Pillow、本机 Edge、Node.js 和 playwright-core。运行 `python -B -X utf8 qa_ui.py` 前，请保证 Node.js 能从项目或 NODE_PATH 找到 playwright-core。运行程序本身无需 Node.js。测试使用临时目录、模拟手机和被拦截的系统通知及关机调用。截图写入 `.local/ui-review/`，不会提交到 Git。
@@ -37,7 +42,8 @@ python -X utf8 -B build_release.py --portable-only
 | `gallery.py` | 从目录索引生成离线相册，按需读取 EXIF 和相似特征，按页解码缩略图和大图 |
 | `disaster.py` | 索引快照校验、按时间点另存、索引重建与跨盘修复 |
 | `policies.py` | 排除规则过滤、镜像保护与可移植策略校验 |
-| `windowing.py` | Edge 应用窗口、浏览器回退和托盘子进程 |
+| `windowing.py` | 浏览器回退和托盘子进程 |
+| `lifecycle.py`、`BackupWindow.cs` | 后台进程、WebView2 窗口、恢复策略与事件日志 |
 | `task_tools.py` | Windows 通知、本机任务日志和仅单次有效的关机倒计时 |
 | `backup.py` | USB 设备识别、目录扫描、差异计算、流式传输、校验与历史归档读取 |
 | `folder_store.py` | 原图增量计划、镜像核对、回收区、文件索引、分批提交和中断恢复 |

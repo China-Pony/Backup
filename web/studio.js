@@ -4,6 +4,7 @@ const studioAction=(action,extra={})=>collectionRequest(action,{version:album.co
 let draftQueue=Promise.resolve(), draftTimer
 function saveDraft(){
   clearTimeout(draftTimer)
+  draftTimer=null
   if(!album?.studio) return
   const source=album, selection=encodedPicks()
   draftQueue=draftQueue.then(async()=>{

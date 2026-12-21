@@ -88,7 +88,7 @@ class Tray:
             proc.terminate()
             proc.wait(timeout=3)
 
-    def tick(self,controller,url):
+    def tick(self,controller,url,show=None):
         if not controller.state['tray']:
             self.failed=False
             if self.proc:
@@ -119,5 +119,8 @@ class Tray:
                     controller.update(trayStatus='请先停止任务或取消关机倒计时，然后退出。')
                 event='open'
             if event=='open':
-                open_window(url,controller.state['standalone'])
+                if show:
+                    show()
+                else:
+                    open_window(url,controller.state['standalone'])
         return 'active'

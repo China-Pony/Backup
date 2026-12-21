@@ -10,6 +10,7 @@ import sys
 import tempfile
 import zipfile
 
+import build_window
 from product import VERSION
 
 ROOT=Path(__file__).resolve().parent
@@ -31,6 +32,7 @@ def build(output, *, portable_only=False):
             '--name','Backup','--add-data',str(ROOT/'web')+':web','--specpath',d,
             '--distpath',root/'dist','--workpath',root/'work','--log-level','WARN','app.py')
         folder=root/'dist/Backup'
+        build_window.build(folder/'window')
         for name in ('LICENSE','使用说明.md','README.en.md'):
             shutil.copy(ROOT/name,folder)
         licenses=folder/'licenses'

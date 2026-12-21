@@ -8,6 +8,7 @@ import secrets
 import sys
 import time
 import windowing
+import lifecycle
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 from desktop import Controller
@@ -16,6 +17,7 @@ import backup
 HERE = Path(__file__).resolve().parent
 ASSETS = {'/': ('index.html','text/html'), '/app.js': ('app.js','text/javascript'),
           '/style.css': ('style.css','text/css'), '/media.svg': ('media.svg','image/svg+xml'),
+          '/session.js': ('session.js','text/javascript'),
           '/previews.js': ('previews.js','text/javascript'),
           '/vision.js': ('vision.js','text/javascript'),
           '/studio.js': ('studio.js','text/javascript'),
@@ -134,15 +136,34 @@ class Handler(BaseHTTPRequestHandler):
             data = json.loads(self.rfile.read(length))
             if not isinstance(data, dict) or (length > 65536 and data.get('op') != 'collection' and not (data.get('op')=='start' and data.get('kind')=='aiRun')):
                 raise ValueError('请求格式错误。')
-            self.server.last_seen = time.monotonic()
-            result = self.server.controller.api(data)
+            desktop=getattr(self.server,'desktop',None)
+            if desktop:
+                desktop.client(self.headers.get('X-Window',''),data.get('event')=='leaving' and data.get('op')=='windowEvent')
+            if data.get('op') in ('state','ping'):
+                self.server.last_seen=time.monotonic()
+            if self.server.controller is None:
+                return self.send_bytes(200,b'{}')
+            if data.get('op')=='probe':
+                result=dict(ok=True)
+            elif desktop:
+                result=desktop.request(data)
+            elif data.get('op') in ('windowEvent','windowState'):
+                result={}
+            else:
+                result=self.server.controller.api(data)
             if data.get('op')=='detailImage':
                 return self.send_bytes(200, *result)
             if data.get('op')=='video':
                 result['url']=video_url(self.server,data['id'],data['index'])
             raw = json.dumps(result, ensure_ascii=False).encode()
         except (ValueError, TypeError, OSError, KeyError) as exc:
+            if getattr(self.server,'desktop',None):
+                self.server.desktop.log('api-error '+type(exc).__name__)
             return self.send_bytes(400, json.dumps(dict(error=str(exc))).encode())
+        except Exception as exc:
+            if getattr(self.server,'desktop',None):
+                self.server.desktop.log('internal-error '+type(exc).__name__)
+            return self.send_bytes(500,json.dumps(dict(error='本地服务处理请求时出错，请查看运行日志。')).encode())
         self.send_bytes(200, raw)
 
 
@@ -157,7 +178,7 @@ def make_server(controller):
     return server
 
 
-def launch():
+def launch(recovering=False):
     import msvcrt
     import product
     if product.installed():
@@ -165,6 +186,7 @@ def launch():
         ctypes.windll.kernel32.CreateMutexW(None,False,'ChinaPony.Backup.Installed')
     runtime = backup.HERE/'.local'
     runtime.mkdir(exist_ok=True)
+    log=lifecycle.Events(runtime)
     with (runtime/'session').open('a+b') as lock:
         lock.seek(0)
         try:
@@ -174,36 +196,42 @@ def launch():
             url = lock.read().decode('ascii')
             if not re.fullmatch(r'http://127\.0\.0\.1:\d{1,5}/#[0-9a-f]{64}', url):
                 raise RuntimeError('窗口正在启动，请稍后再试。')
-            pref=runtime/'settings.json'
-            options=json.loads(pref.read_text(encoding='utf8')) if pref.exists() else {}
-            windowing.open_window(url,options.get('standalone',True))
+            lifecycle.activate(url)
             return
         controller = Controller()
+        log('worker-start')
         with make_server(controller) as server:
+            server.timeout=.35
+            desktop=server.desktop=lifecycle.Desktop(controller,server.url,runtime,log,recovering)
             lock.truncate(0)
             lock.write(b' '+server.url.encode('ascii'))
             lock.flush()
             tray=windowing.Tray()
             try:
                 controller.start({'kind':'refresh'})
-                if not windowing.open_window(server.url,controller.state['standalone']):
-                    raise RuntimeError('请先设置默认浏览器。')
+                desktop.open()
                 while not controller.exiting:
-                    mode=tray.tick(controller,server.url)
-                    idle=time.monotonic()-server.last_seen
-                    if mode=='quit' or (not mode and not controller.busy and idle>=240):
+                    mode=tray.tick(controller,server.url,desktop.open)
+                    now=time.monotonic()
+                    idle=now-server.last_seen
+                    if mode=='quit' or desktop.tick(now,mode):
                         break
-                    if mode and idle>12 and not controller.busy:
+                    if idle>12 and not controller.busy and (mode or controller.power.pending):
                         with controller.lock:
                             if controller.power.pending:
                                 if idle>75:
                                     controller.api(dict(op='cancelPower'))
-                            elif controller.auto_device or controller.state['patrol']:
-                                controller.ping()
+                            elif mode and not controller.state['recoveryHold'] and (controller.auto_device or controller.state['patrol']):
+                                try:
+                                    controller.ping()
+                                except Exception as exc:
+                                    log('schedule-error '+type(exc).__name__)
                     server.handle_request()
             finally:
+                desktop.close()
                 tray.close()
                 lock.truncate(0)
+                log('worker-stopped')
 
 
 def self_test():
@@ -231,6 +259,11 @@ def self_test():
             if virtual_albums.read_all(connection, report)[0]['rows'] != [0]:
                 raise RuntimeError('Album index self-test failed')
     if getattr(sys,'frozen',False):
+        folder=lifecycle.host_path().parent
+        for name in ('BackupWindow.exe','WebView2Loader.dll','Microsoft.Web.WebView2.Core.dll',
+                     'Microsoft.Web.WebView2.WinForms.dll'):
+            if not (folder/name).is_file():
+                raise RuntimeError('Missing window dependency: '+name)
         import vision_engine as engine
         if not (Path(engine.cv2.data.haarcascades)/'haarcascade_eye_tree_eyeglasses.xml').is_file() or not engine.ort.get_available_providers():
             raise RuntimeError('Analysis runtime unavailable')
@@ -262,11 +295,21 @@ if __name__ == '__main__':
     if sys.argv[1:] == ['--self-test']:
         self_test()
         sys.exit(0)
+    runtime=backup.HERE/'.local'
+    worker=sys.argv[1:] in (['--worker'],['--recover'])
     try:
-        launch()
+        runtime.mkdir(exist_ok=True)
+        if worker:
+            launch(sys.argv[1]=='--recover')
+        else:
+            sys.exit(lifecycle.supervise(lifecycle.Events(runtime)))
     except Exception as exc:
+        lifecycle.Events(runtime)('launch-error '+type(exc).__name__)
+        if worker:
+            sys.exit(1)
         if sys.stderr is None and os.name == 'nt':
             import ctypes
             ctypes.windll.user32.MessageBoxW(0, str(exc), '相册备份启动失败', 16)
+            sys.exit(64)
         else:
             raise
