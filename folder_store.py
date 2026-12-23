@@ -186,7 +186,7 @@ class Plan:
         prefixes = tuple(root + '/' for root in roots)
         def in_scope(name):
             size=managed.get(name,self.local.get(name,[0]))[0]
-            return (name.startswith(prefixes) and b.included(name, all_files)
+            return ((name.startswith(prefixes) or b.ROOT_MEDIA in roots and b.covers(b.ROOT_MEDIA,name)) and b.included(name, all_files)
                     and name not in getattr(rows,'ignored',()) and not policies.excluded(rules,name,size))
         if mirror:
             for root in roots:
@@ -631,7 +631,7 @@ def run(plan, check_mode):
             destinations.check(b.ROOT,plan.volume)
             if b.WIRELESS:
                 b.check(b.connect()==plan.device,'无线设备身份已改变。')
-            strict = continuing or check_mode == 'original' or plan.mode == 'mirror'
+            strict = continuing or check_mode == 'original' or plan.mode == 'mirror' or not b.features()['tar']
             with tempfile.TemporaryDirectory(dir=destinations.native(point.folder), prefix='files-') as tmp:
                 materialize(plan, point, Path(tmp), strict, strict or check_mode != 'fast')
             for path in (point.path, point.folder/'progress.json', point.folder/'batch.json'):

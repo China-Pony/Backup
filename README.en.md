@@ -11,6 +11,12 @@ Back up photos, videos and associated files to a Windows folder. Original bytes 
 3. Set up Google Platform Tools, connect one phone over USB, enable USB debugging and approve your computer. Only readable shared storage is available. Download cloud-only originals before scanning.
 4. Select phone folders and a dedicated destination. Scan, review the changes and start the backup. Keep the phone connected until verification finishes. If interrupted, reconnect the same device and scan again.
 
+## Using different Android phones
+
+Connect one device at a time. Backup checks shared storage and available ADB commands, then shows the scan, transfer, verification and resume methods under Phone management. Slower methods can re-read the original when the device lacks a command. Album discovery uses readable folders and Android MediaStore labels, including dedicated handling for Xiaomi personal albums. Only Xiaomi 14 Pro has been tested on physical hardware for this release. Other brand detection tests use simulated properties.
+
+Choose a dedicated folder for each device. Loading a profile on reconnect is opt-in and can restore an authorized append-only schedule. You can disable a saved schedule while the phone is offline. Check for missed media to include files directly in the internal storage root without selecting its subfolders.
+
 ## Background operation
 
 Backup uses a WebView2 window when available and falls back to your browser. Pausing the page no longer expires the local service. After a worker crash, review schedules before resuming them in the recovered session. Scan again to resume interrupted transfers. Preserve the `window`, `_internal` and `.local` folders. Gallery filters and the last view are stored locally in plain text in `.local/window.json`.

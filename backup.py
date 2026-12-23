@@ -16,11 +16,17 @@ from contextlib import contextmanager
 
 from adb_stream import BinaryShell
 import resume
+import android_compat as compat
+from contextlib import closing
 
 HERE = Path(sys.executable if getattr(sys, 'frozen', False) else __file__).resolve().parent
 BASE = Path(r'F:\手机备份')
 OLD = BASE / '小米14Pro-20261215'
-ROOT = OLD if (OLD / 'plan.json').is_file() else BASE / '小米14Pro'
+ROOT = Path.home() / 'Pictures' / 'AndroidBackup'
+for previous in (OLD,BASE/'小米14Pro'):
+    if (previous/'plan.json').is_file() or (previous/'.folder-index.json').is_file():
+        ROOT=previous
+        break
 if getattr(sys, 'frozen', False):
     ROOT = Path.home() / 'Pictures' / 'AndroidBackup'
 ROOTS = 'DCIM Pictures Movies Download MIUI/Gallery/cloud/owner Tencent/MicroMsg/WeiXin Android/media'
@@ -31,6 +37,19 @@ GB = 10**9
 ADB = None
 SERIAL = None
 WIRELESS = None
+CAPS = {}
+ROOT_MEDIA = '.'
+
+
+def features():
+    return CAPS.get(SERIAL,dict.fromkeys(compat.FEATURES,True))
+
+
+def covers(root,name):
+    if root==ROOT_MEDIA:
+        return '/' not in name and Path(name).suffix[1:].lower() in MEDIA
+    return name.startswith(root+'/')
+
 PART_LIMIT = 8 * GB
 QUIET = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
@@ -107,7 +126,7 @@ def valid_folder(value):
 
 
 def normalize_roots(roots):
-    check(isinstance(roots, list) and 0 < len(roots) <= 128 and all(map(valid_folder, roots)),
+    check(isinstance(roots, list) and 0 < len(roots) <= 128 and all(r==ROOT_MEDIA or valid_folder(r) for r in roots),
           '请选 1 至 128 个手机内部存储目录。')
     selected = []
     for folder in sorted(set(roots)):
@@ -119,8 +138,8 @@ def normalize_roots(roots):
 def folders(parent=''):
     check(parent == '' or valid_folder(parent), '无效目录。')
     arg = shlex.quote('./' + parent)
-    data = binary_result(f'cd /sdcard && cd {arg} && '
-                         'toybox find . -mindepth 1 -maxdepth 1 -type d -print0', b'')
+    find='toybox find' if features()['scan'] else 'find'
+    data = binary_result(f'cd /sdcard && cd {arg} && {find} . -mindepth 1 -maxdepth 1 -type d -print0', b'')
     result = []
     for raw in data.split(b'\0'):
         if raw:
@@ -144,18 +163,41 @@ def included(name, all_files):
 
 def inventory(roots=None, all_files=False):
     roots = normalize_roots(ROOTS.split() if roots is None else roots)
-    args = ' '.join(shlex.quote('./' + x) for x in roots)
+    caps=features()
+    compat.require(caps)
+    directories=[x for x in roots if x!=ROOT_MEDIA]
+    args = ' '.join(shlex.quote('./' + x) for x in directories)
     # Separate metadata and -print0 work even for names containing spaces/newlines.
     cmd = ("cd /sdcard || exit 1; set --; for d in " + args +
            """; do if [ -d "$d" ]; then [ -r "$d" ] && [ -x "$d" ] || exit 2; """
            """set -- "$@" "$d"; fi; done; [ "$#" -gt 0 ] && """
            """toybox find "$@" -type d -printf 'D ' -print0 -o -type f -printf '%s %T@ ' -print0""")
     start = time.monotonic()
-    data = binary_result(cmd, b'')
+    if not caps['scan']:
+        cmd=cmd.split('toybox find')[0]+compat.fallback_find('"$@"')
+    data = binary_result(cmd, b'') if directories else b''
+    check(not directories or data.endswith(b'\0'),'未收到完整目录清单，已停止。')
+    if ROOT_MEDIA in roots:
+        query=("toybox find . -maxdepth 1 -type f -printf '%s %T@ ' -print0"
+               if caps['scan'] else compat.fallback_find('.',True))
+        direct=binary_result('cd /sdcard && '+query,b'')
+        check(not direct or direct.endswith(b'\0'),'根目录清单不完整。')
+        loose=bytearray()
+        for raw in direct.split(b'\0'):
+            if not raw:
+                continue
+            _,_,path=raw.decode().split(' ',2)
+            path=path.removeprefix('./')
+            check(valid_folder(path) and '/' not in path,'根目录清单异常。')
+            if covers(ROOT_MEDIA,path):
+                loose.extend(raw+b'\0')
+        data+=loose
+        if not data:
+            return Inventory()
     print(f'手机扫描并返回文件清单耗时 {time.monotonic()-start:.1f} 秒')
     check(data.endswith(b'\0'), '未收到完整清单，请检查 USB 授权及手机的 toybox find。')
     rows = Inventory()
-    prefixes = tuple(root + '/' for root in roots)
+    prefixes = tuple(root + '/' for root in directories)
     for record in data[:-1].split(b'\0'):
         text = record.decode()
         if text.startswith('D '):
@@ -166,7 +208,8 @@ def inventory(roots=None, all_files=False):
             continue
         size, stamp, name = text.split(' ', 2)
         name = name.removeprefix('./')
-        check(name.startswith(prefixes) and
+        check((name.startswith(prefixes) or ROOT_MEDIA in roots and covers(ROOT_MEDIA,name)) and
+              valid_folder(name) and size.isdigit() and re.fullmatch(r'-?\d+(?:\.\d+)?',stamp) and
               '..' not in name.split('/') and '\\' not in name, '路径异常，停止。')
         if included(name, all_files):
             # Keep the whole timestamp from Toybox, including fractions of seconds.
@@ -175,7 +218,7 @@ def inventory(roots=None, all_files=False):
     rows.sort()
     check(len({r[0] for r in rows}) == len(rows), '手机清单有重复路径，已停止。')
     for root in roots:
-        selected = [r for r in rows if r[0].startswith(root + '/')]
+        selected = [r for r in rows if covers(root,r[0])]
         print(root, len(selected), '个', round(total(selected)/GB, 3), 'GB')
     print('合计', len(rows), '个', round(total(rows)/GB, 3), 'GB')
     return rows
@@ -255,7 +298,11 @@ def inspect(src, rows, dst=None, legacy=False, restore=None, hashes=None, unpack
 def transfer(rows, output=None, local=False):
     paths = b''.join(r[0].encode() + b'\0' for r in rows)
     start = time.monotonic()
-    if local:
+    compat.require(features(),writing=True)
+    if not features()['tar']:
+        with closing(compat.CompatibleTar(rows,binary_stream)) as stream:
+            digest=inspect(stream,rows,output)
+    elif local:
         binary_result(TAR + ' >/dev/null', paths)
     else:
         with binary_stream(TAR, paths) as stream:
@@ -375,6 +422,9 @@ def changes(rows, records):
 
 
 def original_hashes(batch):
+    if not features()['hash']:
+        compat.require(features(),writing=True)
+        return list(compat.hashes(batch,binary_stream))
     names = b''.join(b'./' + row[0].encode() + b'\0' for row in batch)
     data = binary_result('cd /sdcard && toybox xargs -0 -n 64 toybox sha256sum -b', names)
     remote = data.decode('ascii').splitlines()
@@ -393,6 +443,12 @@ def continue_file(row, offset, out):
     """Fetch only the missing part of a large TAR member, then align to 512."""
     name, size, _ = row
     check(0 < offset <= size and offset % resume.BLOCK == 0, '无效视频断点。')
+    if not features()['seek']:
+        for data in compat.chunks(row,binary_stream,offset):
+            out.write(data)
+            notify('bytes',count=out.count)
+        out.write(bytes(-size % 512))
+        return
     command = ('cd /sdcard && toybox dd if=' + shlex.quote('./' + name)
                + f' bs={resume.BLOCK} skip={offset // resume.BLOCK}')
     remaining = size - offset

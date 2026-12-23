@@ -23,6 +23,11 @@ class Phone(DemoPhone):
 
     def tool(self, args, data=None, timeout=None):
         cmd = args[-1]
+        if cmd==b.compat.PROBE:
+            return super().tool(args,data,timeout)
+        if 'find . -maxdepth 1 -type f' in cmd:
+            return b''.join(f'{len(blob)} 1710000000.0 ./{name}\0'.encode()
+                            for name,blob in self.files.items() if '/' not in name)
         raw = super().tool(args, data, timeout)
         if 'printf' in cmd:
             self.reads += 1

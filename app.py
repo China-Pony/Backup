@@ -19,6 +19,7 @@ ASSETS = {'/': ('index.html','text/html'), '/app.js': ('app.js','text/javascript
           '/style.css': ('style.css','text/css'), '/media.svg': ('media.svg','image/svg+xml'),
           '/session.js': ('session.js','text/javascript'),
           '/mobile.js': ('mobile.js','text/javascript'),
+          '/devices.js': ('devices.js','text/javascript'),
           '/previews.js': ('previews.js','text/javascript'),
           '/vision.js': ('vision.js','text/javascript'),
           '/studio.js': ('studio.js','text/javascript'),
@@ -222,7 +223,8 @@ def launch(recovering=False):
                             if controller.power.pending:
                                 if idle>75:
                                     controller.api(dict(op='cancelPower'))
-                            elif mode and not controller.state['recoveryHold'] and (controller.auto_device or controller.state['patrol']):
+                            elif mode and not controller.state['recoveryHold'] and (controller.auto_device or controller.state['patrol'] or
+                                    any(p.get('follow') for p in controller.profiles.values())):
                                 try:
                                     controller.ping()
                                 except Exception as exc:

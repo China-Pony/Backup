@@ -8,7 +8,7 @@
 - 真机操作需要 [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)。放在项目下的 `platform-tools` 目录，或把 `adb.exe` 加入 PATH。
 - 前端使用 HTML、CSS、JavaScript 和本地 SVG，无构建步骤，无外部 CDN。默认浏览器需支持原生 dialog。
 - Windows x64 源码版可先运行 `python -B build_window.py` 生成 `build/window`。脚本下载固定版本的 WebView2 SDK，校验 SHA-256 后使用系统 .NET Framework 4.x 的 csc.exe 编译。发布构建自动执行此步骤。未编译或缺少 WebView2 运行时会使用浏览器。
-- 源码版可双击 **启动备份助手.cmd**。无自定义设置时沿用历史 F 盘默认路径，首次运行请先选择本机可用的备份目录。不要将备份写到源码树内。
+- 源码版可双击 **启动备份助手.cmd**。默认目录为用户主目录下的 Pictures/AndroidBackup，源码版检测到旧目录已有索引或计划时保留原路径，首次运行请先选择本机可用的备份目录。不要将备份写到源码树内。
 
 ```powershell
 python.exe -m venv .venv
@@ -39,6 +39,7 @@ python -X utf8 -B build_release.py --portable-only
 | 位置 | 职责 |
 |---|---|
 | `virtual_albums.py`、`web/collections.js` | [我的相册](docs/virtual-albums.md)的 SQLite 引用、跨页选择、大图放大、导出计划与副本回读 |
+| `android_compat.py`、`web/devices.js` | 只读设备探测、品牌与系统识别、兼容扫描和逐文件读取、设备方案管理。按连接检测能力，不能仅凭品牌选择传输路径。 |
 | `mobile_index.py`、`web/mobile.js` | 手机相册、系统收藏、离线快照和单次目录范围。按设备、磁盘、根路径和策略隔离。快照仅供展示，生成预览时重新扫描选中目录。 |
 | `gallery.py` | 从目录索引生成离线相册，按需读取 EXIF 和相似特征，按页解码缩略图和大图 |
 | `disaster.py` | 索引快照校验、按时间点另存、索引重建与跨盘修复 |
@@ -72,7 +73,7 @@ python -X utf8 -B build_release.py --portable-only
 - USB 分包、独立本地复制和直接移动分别估算时间和占用。优先保留匹配断点中的文件列表。复用来源必须是稳定的已索引文件或本次先提交的 USB 原件。镜像直接移动前需明确确认，移动和文件时间变化要能通过事务日志回滚。修复流程禁止复用。
 
 - SMART 采集优先使用本机已校验的 `.local/smart/smartctl.exe`，其他环境可将 smartmontools 的 smartctl.exe 加入 PATH。工具未纳入 Git。缺少工具时仍尝试显示 Windows 状态和可靠性计数器。
-- 自动备份默认关闭，通过本地设置保存获准手机的标识摘要与目标卷绑定关系。仅在页面轮询时触发，只允许只增不删。支持重连触发、间隔、电量及充电条件。提醒独立开关，按卷与路径记录成功时间。完整性报告在内存中保存，修复前后需匹配历史原图 SHA-256。
+- 自动备份默认关闭，通过本地设置保存获准手机的标识摘要与目标卷绑定关系。由页面轮询或托盘运行期间的后台检查触发，只允许只增不删。支持重连触发、间隔、电量及充电条件。提醒独立开关，按卷与路径记录成功时间。完整性报告在内存中保存，修复前后需匹配历史原图 SHA-256。
 - `insights.py` 负责目录式备份统计及只读空间报告。覆盖率基于元数据估算。双盘候选须核实设备、物理盘、卷、磁盘健康、索引和手机及两份副本的 SHA-256。报告留在内存中，可手动导出。专项测试见 `test_insights.py`。
 
 - 图形界面使用临时 TAR 传输增量，每批校验后按相对路径发布普通文件。操作前写入 `.folder-transaction.json`，以原子替换 `.folder-index.json` 为提交点。启动刷新或扫描时持锁恢复未完成的文件移动。已提交的批次在下次扫描时跳过。

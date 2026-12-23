@@ -5,6 +5,8 @@ import time
 
 import backup as b
 import folder_store as fs
+import policies
+from adb_stream import Disconnected
 
 
 def audit(quick):
@@ -71,18 +73,23 @@ def repair(report, device):
     return len(rows)
 
 
-def omissions(roots, all_files):
+def omissions(roots, all_files, rules=None):
     b.notify('phase', label='查找未选目录中的本地媒体')
     folders = [name for name in b.folders() if name != 'Android']
     if 'Android' not in roots:
         folders.append('Android/media')
-    folders = [name for name in folders if name not in roots]
+    folders = [name for name in folders if name not in roots or any((rules or {}).values())]
     groups, unavailable = {}, []
+    direct=[]
+    excluded=0
     prefixes = tuple(root+'/' for root in roots)
     def collect(batch):
+        nonlocal excluded
         try:
             rows = b.inventory(batch, True)
-        except ValueError:
+        except Disconnected:
+            raise
+        except (ValueError,OSError):
             if len(batch) == 1:
                 unavailable.extend(batch)
                 return
@@ -91,18 +98,27 @@ def omissions(roots, all_files):
             collect(batch[mid:])
             return
         for name, size, _ in rows:
-            if name.startswith(prefixes) or Path(name).suffix[1:].lower() not in b.MEDIA:
+            if Path(name).suffix[1:].lower() not in b.MEDIA:
                 continue
-            parent = name.rsplit('/',1)[0]
-            cache = any(part.startswith('.') or 'cache' in part.lower() or 'thumb' in part.lower()
+            if policies.excluded(rules,name,size):
+                excluded+=1
+                continue
+            if name.startswith(prefixes) or '/' not in name and b.ROOT_MEDIA in roots:
+                continue
+            parent = name.rpartition('/')[0] or b.ROOT_MEDIA
+            if parent==b.ROOT_MEDIA:
+                direct.append([name,size])
+            cache = parent!=b.ROOT_MEDIA and any(part.startswith('.') or 'cache' in part.lower() or 'thumb' in part.lower()
                         for part in parent.split('/'))
             entry = groups.setdefault(parent, dict(path=parent, count=0, size=0, cache=cache, example=name))
             entry['size'] += size
             entry['count'] += 1
+    collect([b.ROOT_MEDIA])
     for i in range(0,len(folders),128):
         collect(folders[i:i+128])
     return dict(id=secrets.token_hex(12), folders=sorted(groups.values(),key=lambda g:(g['cache'],-g['size'])),
-                unavailable=unavailable)
+                unavailable=unavailable,direct=direct,excluded=excluded,
+                count=sum(g['count'] for g in groups.values()),size=sum(g['size'] for g in groups.values()))
 
 
 def move_hints(plan):

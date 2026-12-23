@@ -39,6 +39,12 @@ class DemoPhone:
             return b'simulated'
         if cmd == 'get-state':
             return b'device'
+        if cmd==b.compat.PROBE:
+            return ('\n'.join(b.compat.FEATURES)+'\nend\n').encode()
+        if cmd==b.compat.PROPS:
+            return b'Xiaomi\nXiaomi\n36\nXiaomi 14 Pro\nTest model\nOS3\n'
+        if cmd.startswith('content query'):
+            return b'No result found.'
         if cmd.startswith('getprop'):
             return (b'Xiaomi 14 Pro\nTest model\n16\nOS3\n  status: 2\n  level: 87\n  scale: 100\n'
                     b'/dev/fuse 480000000 200000000 280000000 41% /storage\n')
@@ -75,6 +81,7 @@ class DemoPhone:
         stack.enter_context(patch.object(b, 'binary_result', lambda cmd,data:self.tool([cmd],data)))
         stack.enter_context(patch.object(b, 'room'))
         stack.enter_context(patch.object(b, 'transfer', self.transfer))
+        stack.enter_context(patch.object(b, 'CAPS', {}))
         stack.enter_context(patch.object(b, 'ADB', None))
         stack.enter_context(patch.object(b, 'SERIAL', None))
         return ui.Controller(self.root/'prefs.json')

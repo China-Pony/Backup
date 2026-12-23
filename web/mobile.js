@@ -35,7 +35,7 @@ function mobilePage(){
     <details class="space"><summary>统计范围与同步说明</summary>
     <p class="sub">只统计已选择目录中的可见照片和视频，按路径、大小和时间戳匹配。父目录包含子目录，汇总已去重。手机收藏来自 Android 媒体库，与电脑收藏独立。云端占位、应用私密分类和隐藏目录不在此相册视图内。</p>
     <p class="sub">同步会按目录递归备份，包括符合备份规则的隐藏文件和配套文件。最终变更以预览为准。点击「读取手机相册」更新手机清单，之后常规扫描也会更新。离线索引在本机明文存储。</p>
-    <p class="sub">${data.roots.map(esc).join(' · ')}</p></details>
+    <p class="sub">${data.roots.map(r=>esc(sourceName(r))).join(' · ')}</p></details>
   </section>
   <section class="panel mobile-library">
     <div class="between"><div class="searchbar"><input type="search" id="mobileQuery" aria-label="按名称或路径搜索" placeholder="按名称或路径搜索" value="${esc(mobileQuery)}">
@@ -75,7 +75,7 @@ function drawMobile(){
       const badge=!data.date?'本地':g.possibleSource?'疑似改名':g.offlineOnly?'仅电脑':g.new?'新相册':g.pending?'待同步 '+num(g.pending):g.extra?'仅电脑 '+num(g.extra):g.count?'已匹配':'空相册'
       const cover=g.cover===null?`<span class="mobile-empty">${icon('folder')}</span>`:`<span class="photo-box" data-index="${g.cover}"></span>`
       cards.push(`<article class="mobile-card">
-        <button class="mobile-tile" data-act="mobileBrowse" data-i="${i}" title="${esc(g.path||g.label)}">
+        <button class="mobile-tile" data-act="mobileBrowse" data-i="${i}" title="${esc(sourceName(g.path)||g.label)}">
         ${cover}<span class="mobile-status ${g.pending||g.extra||g.new?'change':''}">${badge}</span>
         <strong>${esc(g.label)}</strong>
         <small>${num(g.count-g.videos)} 张 · ${num(g.videos)} 视频 · ${size(g.size)}${g.extra?' · 仅电脑 '+num(g.extra):''}</small></button>
@@ -106,7 +106,7 @@ function drawMobile(){
   grid.querySelectorAll('.photo-box').forEach(box=>coverObserver.observe(box))
 }
 function mobileInfo(g,i){
-  showDialog(esc(g.label),`<p class="sub">${esc(g.path||'汇总视图 · 请在实体相册卡片中选择同步')}</p>
+  showDialog(esc(g.label),`<p class="sub">${esc(sourceName(g.path)||'汇总视图 · 请在实体相册卡片中选择同步')}</p>
   <div class="metrics"><div><p>本地可浏览</p><b>${num(g.rows.length)}</b></div>
   <div><p>待同步</p><b>${num(g.pending)}</b></div><div><p>待同步大小</p><b>${size(g.pendingBytes)}</b></div>
   <div><p>仅电脑</p><b>${num(g.extra)}</b></div></div>

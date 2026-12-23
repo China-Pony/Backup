@@ -203,11 +203,13 @@ function go(next) {
   if (next==='gallery' && !state.album && !state.busy) start('album',{videos:true}).catch(e=>toast(e.message))
   if (next==='stats' && !state.stats && !state.busy) start('stats').catch(e=>toast(e.message))
 }
+let pendingLibrary=''
 async function update(op = 'state', data = {}) {
   const stamp = ++serial
   const next = await call(op, data)
   if (stamp !== serial) return
   if (state && state.locationId !== next.locationId) {
+    pendingLibrary=next.profileLocation===next.locationId&&['gallery','mobile'].includes(view)?view:''
     mobileScope=''
     results = null
     historyPage = offset = 0
@@ -233,6 +235,14 @@ async function update(op = 'state', data = {}) {
   state = next
   await loadPage(stamp)
   if(stamp!==serial)return
+  if(pendingLibrary&&!state.busy){
+    const target=pendingLibrary
+    pendingLibrary=''
+    if(target===view&&!state.album&&!state.preview&&!state.problem&&state.storage){
+      await start(view==='mobile'?'mobile':'album',{videos:true})
+      return
+    }
+  }
   setLanguage(state.language)
   if(state.updates&&!checkedRelease&&!state.busy){
     checkedRelease=true
@@ -408,7 +418,7 @@ function paint() {
   const rev = JSON.stringify([
     view,
     s.connection,
-    s.phone,
+    s.phone,s.profiles,
     s.locationId,s.wireless,s.language,s.updates,s.theme,s.welcome,s.standalone,s.tray,s.trayStatus,s.windowMode,s.recoveryHold,s.patrol,s.rules,
     s.mobileWarning,s.album,s.alerts,s.limit,s.stats,s.space,s.autoNote,s.interval,s.chargingOnly,s.batteryMin,s.remind,s.activity,
     s.audit, s.omissions, s.duplicates, s.automatic, s.health?.checked, s.transfer, s.versions,
@@ -493,7 +503,7 @@ function preview() {
   const heading = partial ? '断点续传预览' : mirror ? '镜像备份预览' : initial ? '首次备份预览' : '增量备份预览'
   const startLabel = p.confirm ? '核对镜像变更' : partial ? '继续备份' : mirror ? '开始镜像备份' : initial ? '开始首次备份' : '开始增量备份'
   return `<section class="panel preview" data-preview="${esc(p.id)}"><div class="headline"><h2>${heading}</h2><span class="pill">${p.actions ? '等待确认' : '已是最新'}</span></div>
- ${p.mobile?'<div class="alert"><div><b>仅同步所选相册 · '+(mirror?'镜像':'只增不删')+'</b><p>'+p.roots.map(esc).join('、')+'</p><small>包含子目录及配套文件。其他目录和常规备份设置保持不变。</small></div></div>':''}
+ ${p.mobile?'<div class="alert"><div><b>仅同步所选相册 · '+(mirror?'镜像':'只增不删')+'</b><p>'+p.roots.map(r=>esc(sourceName(r))).join('、')+'</p><small>包含子目录及配套文件。其他目录和常规备份设置保持不变。</small></div></div>':''}
  <div class="metrics">${[
    [partial ? '预计还需传输' : 'USB 待传数据', size(p.usbBytes - (partial?.credit || 0))],
    ['新增文件', num(p.new)],
@@ -518,7 +528,7 @@ function preview() {
  <p>会先检查本地数据，再与手机原件逐文件核对。其他包按当前设置校验。</p>
  ${button('freshScan', '忽略断点，重新计算整包传输', 'link', '', disabled())}</div>`
  : state.resumeHint ? `<div class="resume-note">${p.fresh ? '本次忽略断点，将重新传输未完成的包。原断点保留。' : '没有与本次清单匹配的可用断点。请检查手机和所选目录，旧断点会保留。'}</div>` : ''}
- <details ${p.summary.some((r) => !r.seen) ? 'open' : ''}><summary>查看目录明细</summary>${p.summary.map((r) => `<div class="between entry"><div class="grow">${esc(r.root)}</div><small>${r.seen ? num(r.count) + ' 个 · ' + size(r.size) + ' · USB ' + size(r.usb) : '目录不可用'}${r.absent ? (mirror ? ' · 移出 ' : ' · 保留 ') + num(r.absent) + ' 个' : ''}</small></div>`).join('')}</details>
+ <details ${p.summary.some((r) => !r.seen) ? 'open' : ''}><summary>查看目录明细</summary>${p.summary.map((r) => `<div class="between entry"><div class="grow">${esc(sourceName(r.root))}</div><small>${r.seen ? num(r.count) + ' 个 · ' + size(r.size) + ' · USB ' + size(r.usb) : '目录不可用'}${r.absent ? (mirror ? ' · 移出 ' : ' · 保留 ') + num(r.absent) + ' 个' : ''}</small></div>`).join('')}</details>
  ${state.health?.risk || state.volumeNotice ? `<p class="alert error space">${esc(state.health?.risk?diskRisk(state.health):state.volumeNotice)}${button('changeDrive','更换位置','secondary','',disabled())}</p>` : ''}
  ${p.longPaths ? `<p class="alert warning space">${num(p.longPaths)} 项的临时或最终路径较长，助手会使用 Windows 扩展路径。为方便在其他软件中打开，建议使用较短的备份根目录。</p>` : ''}
  ${p.warning ? `<div class="alert error space">${esc(p.warning)}</div>` : ''}
@@ -536,7 +546,7 @@ function home() {
   return welcome + top + `<section class="panel route">
     <div class="headline"><h2>备份设置</h2>${button('original','原图备份','pill','info')}</div>
     <div class="route-grid">
-      ${setting('choose','phone','blue','手机目录 · '+s.roots.length+' 个',s.roots.slice(0,3).join('、')+(s.roots.length>3?' 等':'')+'（含子目录）')}
+      ${setting('choose','phone','blue','手机目录 · '+s.roots.length+' 个',s.roots.slice(0,3).map(sourceName).join('、')+(s.roots.length>3?' 等':'')+'（含子目录）')}
       ${setting('destination','folder','gold','保存位置 · '+esc(s.drive),s.root)}
       ${setting('checks','shield','mint','完整性校验',checkLabel())}
       <div class="setting automation">${box('clock','violet')}<div class="grow">
@@ -589,9 +599,9 @@ function phone() {
   return `<section class="panel device"><div class="headline"><h2>${s.wireless?'无线设备':'USB 设备'}</h2>${button('wirelessPanel','无线连接','secondary','phone',disabled())}<span class="pill ${online?'ok':'caution'}">${statusNames[s.connection]}</span></div>
  ${toolRow(
    'phone',
-   esc(p.model || '小米 14 Pro'),
+   esc(p.model || p.brand || 'Android 手机'),
    online
-     ? [s.wireless?'已通过 Wi-Fi 连接':'已通过 USB 连接', p.android ? 'Android ' + p.android : '', p.os].filter(Boolean).join(' · ')
+     ? [p.brand,s.wireless?'已通过 Wi-Fi 连接':'已通过 USB 连接', p.android ? 'Android ' + p.android : '', p.os].filter(Boolean).join(' · ')
      : s.connectionInfo,
    button(
      s.paused ? 'resume' : 'detect',
@@ -610,6 +620,7 @@ function phone() {
  }
  <div class="actions space">${online ? button('choose', '浏览手机目录', 'primary', 'folder', disabled()) : button('guide', '连接指南', 'primary', 'cable')}
  ${online ? button('scan', '扫描备份', 'secondary', 'search', disabled()) : ''}</div></section>
+ ${connectionFeatures()}${deviceCenter()}
  <section class="panel"><h2>连接管理</h2>
  ${toolRow('refresh', '自动检测', '空闲时约每 6 秒检查一次 USB 连接。暂停只影响本助手，不会撤销手机授权。', button(s.paused ? 'resume' : 'pause', s.paused ? '恢复检测' : '暂停连接', 'secondary', '', disabled()))}
  ${toolRow('help', '连接故障排查', '找不到手机、授权窗口未出现或更换数据线后无法识别。', button('guide', '查看步骤', 'link', 'more'))}
@@ -825,12 +836,10 @@ async function vaultPanel(path=''){
       <div class="actions space">${button('vaultCheck','核验快照')}${button('vaultRestore','解密另存')}</div>`:''}`:''}`)
 }
 function policyPanel() {
-  showDialog('备份策略',`<p>策略文件只包含所选手机目录、排除规则、校验和备份模式。导入或更换方案会关闭自动备份。</p>
+  showDialog('备份策略',`<p>策略文件只包含所选手机目录、排除规则、校验和备份模式。导入策略会关闭当前自动备份。</p>
     <div class="actions">${button('rulesPanel','排除规则','primary')}${button('exportPolicy','导出策略')}</div>
     <div class="searchbar space"><input type="file" id="policyFile" accept=".json" aria-label="策略文件">${button('importPolicy','导入策略')}</div>
-    <h3>设备方案</h3><p>保存当前设置和目标磁盘，每部手机保留一套。再次保存将更新该手机的方案。</p>
-    <div class="searchbar"><input id="phoneName" maxlength="40" placeholder="设备名称">${button('savePhone','保存当前手机')}</div>
-    ${state.profiles.map((p,i)=>`<div class="entry"><div class="grow">${esc(p.name)} · ${p.connected?'已连接':'未连接'}<br><small>${esc(p.path)}</small></div>${button('usePhone','应用','secondary','',`data-i="${i}" ${p.connected?'':'disabled'}`)}${button('forgetPhone','移除方案','link','',`data-i="${i}"`)}</div>`).join('')}
+    ${profileControls()}
     <h3>定期巡检</h3><p>运行期间空闲时全面核验当前备份。无巡检记录会尽快开始。异常可在工具中查看。</p>
     <div class="actions">${selectList('patrolDays','巡检周期',[0,7,30,90].map(n=>[n,n?'每 '+n+' 天':'关闭']),state.patrol)}${button('patrol','保存周期')}</div>`)
 }
@@ -903,7 +912,7 @@ function preferences() {
     <p>备份完成、USB 中断、任务失败或检测到磁盘风险时提醒。Windows 通知设置可能影响显示。开启并保存后会发送测试通知。</p>
     <div class="actions">${button('close','取消')}${button('savePrefs','保存设置','primary')}</div>`)
 }
-const taskNames={aiRun:'本地分析',aiDownload:'下载模型',exportAlbum:'导出相册',vaultSave:'加密快照',vaultCheck:'加密核验',vaultRestore:'解密另存',ruleTest:'规则预览',rescue:'恢复核验',applyRescue:'灾难恢复',backup:'手动备份',auto:'自动备份',scan:'扫描',space:'空间检查',stats:'统计',album:'相册',power:'关机',alert:'通知',health:'硬盘健康',refresh:'刷新',test:'测速',repair:'修复',audit:'完整性检查',verify:'校验',restore:'恢复',migrate:'复制迁移',compare:'比较',duplicates:'重复检查',omissions:'遗漏检查',versions:'历史版本',purge:'清理回收区',recoverVersions:'恢复版本',install:'安装工具'}
+const taskNames={mobile:'手机相册',aiRun:'本地分析',aiDownload:'下载模型',exportAlbum:'导出相册',vaultSave:'加密快照',vaultCheck:'加密核验',vaultRestore:'解密另存',ruleTest:'规则预览',rescue:'恢复核验',applyRescue:'灾难恢复',backup:'手动备份',auto:'自动备份',scan:'扫描',space:'空间检查',stats:'统计',album:'相册',power:'关机',alert:'通知',health:'硬盘健康',refresh:'刷新',test:'测速',repair:'修复',audit:'完整性检查',verify:'校验',restore:'恢复',migrate:'复制迁移',compare:'比较',duplicates:'重复检查',omissions:'遗漏检查',versions:'历史版本',purge:'清理回收区',recoverVersions:'恢复版本',install:'安装工具'}
 async function taskHistory() {
   reportData=await call('tasks')
   const labels={success:'完成',error:'失败',stopped:'已取消',warning:'警告',info:'提示'}
@@ -1003,7 +1012,7 @@ function autoPanel(enable) {
     <div class="between space"><b>最低电量</b>${selectList('minimum','最低电量',[0,20,40,60,80].map(x=>[x,x?x+'%':'不限']),s.batteryMin)}</div>
     <label class="pick"><input type="checkbox" id="chargingOnly" ${s.chargingOnly?'checked':''}>仅在手机充电时执行</label>
     <div class="between space"><b>页面提醒</b>${selectList('reminder','提醒间隔',[[0,'关闭'],[7,'7 天未备份'],[14,'14 天未备份'],[30,'30 天未备份']],s.remind)}</div>
-    <p class="sub">提醒可单独开启。更换范围或保存位置、切换镜像会关闭自动执行。</p>
+    <p class="sub">提醒可单独开启。更改范围或切换镜像会关闭自动执行。切换位置后，其他设备方案的已授权计划仍会保留，可在设备方案内停用。</p>
     <div class="actions">${button('close','取消')}${button('enableAuto','保存设置','primary')}</div>`)
 }
 function autoSwitch() {
@@ -1061,11 +1070,13 @@ function auditItems(r) {
 async function omissionsPanel() {
   reportData=await call('report',{kind:'omissions',id:state.omissions})
   const r=reportData
-  showDialog('未选目录中的媒体',`<p>发现 ${num(r.folders.length)} 个目录 · ${num(r.folders.reduce((n,g)=>n+g.count,0))} 项。加入后将按手机目录规则递归备份，可能包含其他文件。</p>
+  showDialog('媒体遗漏检查',`<p>当前范围外有 ${num(r.count)} 项 · ${size(r.size)}，分布在 ${num(r.folders.length)} 个位置。另有 ${num(r.excluded)} 项被规则排除。</p>
+  ${r.direct.length?`<details class="space"><summary>根目录散落媒体 · ${num(r.direct.length)} 项</summary>${r.direct.map(([name,n])=>`<p class="sub">${esc(name)} · ${size(n)}</p>`).join('')}</details>`:''}
+  <p class="sub">目录会递归加入，根目录选项只包含该层媒体及配套文件。此报告比较选择范围，未逐一核对电脑副本。</p>
   <p class="sub">不含应用私有区、Android/data、obb 和 .thumbnails。疑似缓存按目录名判断，请核对。</p>
-  ${r.unavailable.length?`<p class="alert error">未能检查 ${esc(r.unavailable.join('、'))}</p>`:''}
-  <div id="missed">${r.folders.map((g,i)=>`<label class="pick"><input type="checkbox" data-missed="${i}"><span class="grow">${esc(g.path)} ${g.cache?'<b>疑似缓存</b>':''}<p class="sub">${g.count} 项 · ${size(g.size)} · ${esc(g.example.split('/').pop())}</p></span></label>`).join('')}</div>
-  <div class="actions">${button('omissions','重新扫描')}${button('includeMissed','加入选中目录','primary')}</div>`)
+  ${r.unavailable.length?`<p class="alert error">未能检查 ${esc(r.unavailable.map(sourceName).join('、'))}</p>`:''}
+  <div id="missed">${r.folders.map((g,i)=>`<label class="pick"><input type="checkbox" data-missed="${i}"><span class="grow">${esc(sourceName(g.path))} ${g.cache?'<b>疑似缓存</b>':''}<p class="sub">${g.count} 项 · ${size(g.size)} · ${esc(g.example.split('/').pop())}</p></span></label>`).join('')}</div>
+  <div class="actions">${button('omissions','重新扫描')}${button('includeMissed','加入选中目录','primary','',r.folders.length?'':'disabled')}</div>`)
 }
 async function healthPanel(fresh=false) {
   showDialog('硬盘健康','<p>正在读取所选磁盘的健康数据…</p>')
@@ -1090,7 +1101,7 @@ function guide() {
         : ''
     }
  <ol><li>也可从 <a href="https://developer.android.com/tools/releases/platform-tools" target="_blank" rel="noopener noreferrer">Google 官方下载页</a> 获取 Windows 版 Platform-Tools。将解压出的 <code>platform-tools</code> 文件夹放在程序目录中，确保里面有 <code>adb.exe</code>。<div>${button('program', '打开程序目录', 'link', 'folder')}</div></li>
- <li>在手机「设置 → 我的设备」中连续点击系统版本 7 次，再从「更多设置 → 开发者选项」开启 USB 调试。</li>
+ <li>在「关于手机」中连续点按版本号或系统版本以启用开发者选项，再搜索「USB 调试」并开启。小米通常在「更多设置」，三星可在「软件信息」中找到版本号。</li>
  <li>用数据线连接一台手机并解锁，只接受自己信任的电脑发出的调试请求。若无提示，请尝试另一根数据线或 USB 口。</li>
  <li>连接后选好手机目录，先扫描，再确认首次或增量备份。用完可在手机上关闭 USB 调试。</li></ol>
  <div class="actions">${button('close', '关闭')}${button('detect', '重新检测', 'primary', 'refresh', disabled())}</div>`,
@@ -1164,7 +1175,7 @@ function drawPicker() {
   const scroll = pane?.scrollTop || 0
   $('#picker').innerHTML =
     `<div class="between"><b>已选 ${chooser.length} 个目录</b><div class="actions">${button('defaults', '常用目录', 'link')}${button('clear', '清空', 'link')}</div></div>
- <div class="chips">${chooser.map((path, i) => button('remove', esc(path), 'chip', 'close', `data-i="${i}"`)).join('')}</div>
+ <div class="chips">${chooser.map((path, i) => button('remove', esc(sourceName(path)), 'chip', 'close', `data-i="${i}"`)).join('')}</div>
  <p class="sub">勾选父目录会包含其所有子目录。只想备份部分子目录时，请先取消父目录。</p>
  <div class="trail">${parent ? button('up', '', 'circle', 'back', 'aria-label="返回上一级"') : icon('phone')}<b>${online ? '内部存储' + esc(parent ? '/' + parent : '') : '常用目录 · 连接后可逐层浏览'}</b></div>
  <div id="folders">${
@@ -1183,6 +1194,7 @@ function drawPicker() {
              })
              .join('')
  }</div>
+ <label class="pick"><input type="checkbox" id="looseFiles" ${chooser.includes('.')?'checked':''}>内部存储根目录的散落图片、视频与配套文件（不含子目录）</label>
  <label class="pick"><input type="checkbox" id="allFiles" ${allFiles ? 'checked' : ''}>保留下载和应用媒体目录内的其他文件</label>
  <p class="sub">默认在 Download 和 Android/media 下筛选常见媒体及 XMP、AAE 等文件。勾选可保留其他配套文件，也会包含非媒体内容。跳过 .thumbnails 缓存。</p>
  <div class="actions">${button('close', '取消')}${button('save', '保存选择', 'primary', '', chooser.length ? '' : 'disabled')}</div>`
@@ -1202,7 +1214,7 @@ async function openDestination(copy=false) {
     <div class="searchbar"><button class="circle" data-act="pcUp" disabled aria-label="上一级文件夹">${icon('back')}</button>
       <input id="pcPath" aria-label="备份文件夹完整路径" autocomplete="off" spellcheck="false" placeholder="输入或粘贴完整路径">
       ${button('pcGo', '查看', 'secondary')}</div>
-    <div id="pcContents"></div>
+    ${suggestedFolder()}<div id="pcContents"></div>
     <div class="actions">${button('close', '取消')}${button('pcSave', copy==='collection'?'预览导出':copy==='space'?'核对两块硬盘':copy?'比较两处备份':'使用此位置', 'primary', 'check', 'disabled')}</div>
   </div>`)
   $('#pcPath').value = copy==='collection' ? state.destination.replace(/([\\/])[^\\/]+[\\/]?$/,'$1') : state.destination
@@ -1473,9 +1485,15 @@ async function handle(act, i) {
       close()
       return toast('已保存规则。')
     }
-    case 'savePhone': case 'forgetPhone': case 'usePhone': case 'patrol':
-      await action(act,{key:state.profiles[i]?.key,name:$('#phoneName').value,days:+$('#patrolDays').value})
+    case 'recheckDevice':
+      return action('recheckDevice')
+    case 'suggestPhone':
+      if(!pcFolder||comparing||!state.phone.suggested)return toast('请先查看父目录。')
+      return pcBrowse(pcJoin(pcFolder.path,state.phone.suggested))
+    case 'savePhone': case 'forgetPhone': case 'usePhone': case 'disableProfile': case 'patrol':
+      await action(act,{key:state.profiles[i]?.key,name:$('#phoneName')?.value,follow:!!$('#followPhone')?.checked,days:+$('#patrolDays')?.value})
       if(act==='usePhone'){close();return toast('已切换设备方案。')}
+      if(act==='disableProfile'){policyPanel();return toast('已停用该手机的自动备份。')}
       policyPanel()
       return toast('已保存。')
     case 'rescuePanel': return rescuePanel()
@@ -1889,6 +1907,7 @@ document.addEventListener('change', (e) => {
   if (e.target.id === 'license') $('[data-act=install]').disabled = !e.target.checked || state.busy
   if (e.target.dataset.root !== undefined)
     toggleRoot((state.connection === 'online' ? subfolders : state.sources)[+e.target.dataset.root])
+  if (e.target.id === 'looseFiles') return toggleRoot('.')
   if (e.target.id === 'allFiles') allFiles = e.target.checked
 })
 $('dialog').addEventListener('close', () => {

@@ -16,7 +16,39 @@ import policies
 
 OWNERS=('Pictures/Gallery/owner','MIUI/Gallery/cloud/owner')
 SYSTEM={'dcim/camera':'相机','dcim/screenshots':'截图','pictures/screenshots':'截图',
-        'dcim/screenrecorder':'录屏','movies/screenrecordings':'录屏'}
+        'dcim/screenrecorder':'录屏','movies/screenrecordings':'录屏',
+        'dcim/screen recordings':'录屏','movies/screen recordings':'录屏',
+        'pictures/screenrecord':'录屏','dcim/screenrecord':'录屏','dcim/screenrecords':'录屏',
+        'movies/screenrecorder':'录屏','pictures/screenrecordings':'录屏',
+        'pictures/screenshots and screen recordings':'截图与录屏','pictures/screenshot':'截图',
+        'dcim/screenshot':'截图','dcim/100andro':'相机','dcim/100media':'相机',
+        'download':'下载','downloads':'下载','.':'内部存储根目录'}
+APP_NAMES={'weixin':'微信','wechat':'微信','qq':'QQ','qq_images':'QQ','qqfile_recv':'QQ',
+           'whatsapp images':'WhatsApp 图片','whatsapp video':'WhatsApp 视频',
+           'telegram':'Telegram','instagram':'Instagram','facebook':'Facebook'}
+
+
+def parent_of(name):
+    return name.rpartition('/')[0] or b.ROOT_MEDIA
+
+
+def buckets(items):
+    """MediaStore supplies display hints only. It can never add a path to a backup."""
+    allowed={parent_of(n).casefold():parent_of(n) for n in items}
+    if not b.features()['media']:
+        return {}
+    cmd=('content query --uri content://media/external_primary/file --projection relative_path:bucket_display_name '
+         '--where "(media_type=1 OR media_type=3) AND is_pending=0 AND is_trashed=0"')
+    try:
+        raw=b.tool(b.shell(cmd),timeout=45).decode()
+    except (OSError,ValueError,subprocess.SubprocessError):
+        return {}
+    result={}
+    for line in raw.splitlines():
+        match=re.fullmatch(r'Row: \d+ relative_path=(.+)/, bucket_display_name=([^/\\]{1,180})',line)
+        if match and match[1].casefold() in allowed and match[2] not in ('NULL','.','..'):
+            result[allowed[match[1].casefold()]]=match[2]
+    return result
 
 
 def key(value):
@@ -37,7 +69,12 @@ def visible(path):
 
 
 def personal(path):
-    return any(path.startswith(base+'/') for base in OWNERS)
+    if any(path.casefold().startswith(base.casefold()+'/') for base in OWNERS):
+        return True
+    root,_,leaf=path.casefold().partition('/')
+    return (root in ('dcim','pictures') and bool(leaf) and '/' not in leaf and path.casefold() not in SYSTEM
+            and leaf not in APP_NAMES and leaf not in ('gallery','download','cache','thumbnails','camera')
+            and '.' not in leaf)
 
 
 def media(name):
@@ -74,25 +111,28 @@ def capture(path, device, state, rows, subset=None):
     """Collect only selected media metadata. Never use this cache as a backup plan."""
     items={n:[s,t] for n,s,t in rows if media(n)}
     old=read(path,device,state)
-    prior={n.rpartition('/')[0] for n in (old or {}).get('items',{})}
+    prior={parent_of(n) for n in (old or {}).get('items',{})}
     prior.update((old or {}).get('dirs',()))
     dirs={n for n in rows.directories if visible(n) and (personal(n) or n.casefold() in SYSTEM or n in prior)}
     if subset:
         if not old:
             return
         prefixes=tuple(r+'/' for r in subset)
-        items.update({n:v for n,v in old['items'].items() if not n.startswith(prefixes)})
+        items.update({n:v for n,v in old['items'].items() if not n.startswith(prefixes)
+                      and not (b.ROOT_MEDIA in subset and '/' not in n)})
         dirs.update(n for n in old['dirs'] if n not in subset and not n.startswith(prefixes))
     b.notify('phase',label='读取手机相册与系统收藏')
     try:
+        b.check(b.features()['media'],'系统媒体库不可用。')
         stars=favorites()
         favorites_ok=True
     except (OSError,ValueError,subprocess.SubprocessError):
         stars={n.casefold() for n in old['stars']} if old else set()
         favorites_ok=False
+    labels=old.get('labels',{}) if subset else buckets(items)
     b.notify('checkpoint')
     b.check(b.connect()==device,'手机已更换，未保存本次相册清单。')
-    data=dict(version=1,device=device,scope=policy(state),items=items,dirs=sorted(dirs),
+    data=dict(version=1,device=device,scope=policy(state),items=items,dirs=sorted(dirs),labels=labels,
               stars=sorted(n for n in items if n.casefold() in stars),favoritesOK=favorites_ok,
               date=old['date'] if subset else time.strftime('%Y-%m-%d %H:%M:%S'))
     path.parent.mkdir(parents=True,exist_ok=True)
@@ -114,7 +154,7 @@ def selection(report, request, device, state):
     paths=b.normalize_roots(request.get('paths'))
     allowed={g['path'] for g in report['mobile']['groups'] if g['selectable']}
     roots=b.normalize_roots(state['roots'])
-    b.check(all(p in allowed and visible(p) and not policies.excluded(state['rules'],p)
+    b.check(all(p in allowed and (p==b.ROOT_MEDIA or visible(p)) and not policies.excluded(state['rules'],p)
                 and any(p==r or p.startswith(r+'/') for r in roots) for p in paths),
             '只能选择当前备份范围内的手机实体相册。')
     return paths
@@ -131,7 +171,7 @@ def build(report, snapshot, state):
     stars=set(snapshot['stars']) if snapshot else set()
     roots=b.normalize_roots(state['roots'])
     def in_scope(name):
-        return any(name.startswith(r+'/') for r in roots) and not policies.excluded(state['rules'],name,files[name][0])
+        return any(b.covers(r,name) for r in roots) and not policies.excluded(state['rules'],name,files[name][0])
     saved={n for n in actual if in_scope(n)}
     matched={n for n in items if n in actual and files[n][:2]==items[n]}
     todo=items.keys()-matched
@@ -157,7 +197,7 @@ def build(report, snapshot, state):
                            count=len(basis),videos=videos,size=size,pending=len(pending),
                            pendingBytes=sum(items[n][0] for n in pending),
                            extra=len(pc-phone) if snapshot else 0,selectable=selectable,
-                           new=bool(path and path not in local_dirs and selectable)))
+                           new=bool(path and path!=b.ROOT_MEDIA and path not in local_dirs and selectable)))
     all_phone=set(items)
     group('全部媒体','汇总','',all_phone,saved)
     group('手机收藏','汇总','',stars,stars & matched)
@@ -166,13 +206,13 @@ def build(report, snapshot, state):
     directories=set(snapshot['dirs'] if snapshot else ())
     offline_dirs={p for p in local_dirs.intersection(disk['directories']) if personal(p) and visible(p)
                   and any(p==r or p.startswith(r+'/') for r in roots) and not policies.excluded(state['rules'],p)}
-    current=directories | {n.rpartition('/')[0] for n in items}
-    paths=current | offline_dirs | {n.rpartition('/')[0] for n in saved}
+    current=directories | {parent_of(n) for n in items}
+    paths=current | offline_dirs | {parent_of(n) for n in saved}
     # Include descendants in folder totals because the backup engine recurses.
     def folders(names):
         result=defaultdict(set)
         for name in names:
-            parent=name.rpartition('/')[0]
+            parent=parent_of(name)
             while parent:
                 if parent in paths:
                     result[parent].add(name)
@@ -183,8 +223,8 @@ def build(report, snapshot, state):
         label=SYSTEM.get(path.casefold())
         category='我的相册' if personal(path) else '系统相册' if label else '其他应用'
         if not label:
-            origin=insights.origin(path)
-            label=origin if origin in ('微信','QQ') and path.split('/')[-1].casefold() in ('weixin','qq','qq_images') else path.split('/')[-1]
+            leaf=path.split('/')[-1]
+            label=APP_NAMES.get(leaf.casefold()) or (snapshot or {}).get('labels',{}).get(path) or leaf
         group(label,category,path,phone[path],pc[path],path in current)
     # Folder suggestions use relative names and sizes. They never authorize a move.
     former=defaultdict(list)
@@ -212,7 +252,7 @@ def changes(report,index):
     group=report['mobile']['groups'][index]
     def include(name):
         if group['path']:
-            return name.startswith(group['path']+'/')
+            return b.covers(group['path'],name)
         if group['label']=='手机收藏':
             return name in report['_mobileStars']
         if group['label']=='视频':
