@@ -4,6 +4,7 @@ const checkedDrives=()=>Array.from(document.querySelectorAll('[name=replica]:che
 function replicaSummary(r){
   if(!r)return ''
   return `<section class="panel"><h3>${esc(r.title)}</h3>
+   ${(r.destinations||[]).map(p=>`<p class="sub">写入 · ${esc(p)}</p>`).join('')}
    <p>待处理 ${num(r.items.length)} 项 · ${size(r.size)}　跳过 ${num(r.skip)} 项 · 复用校验 ${num(r.reuse)} 项</p>
    ${r.warning?'<p class="alert warning">'+esc(r.warning)+'</p>':''}
    <details><summary>查看差异</summary>${r.items.map(([a,p,n])=>'<p>'+esc(a)+' · '+esc(p)+' · '+size(n)+'</p>').join('')}</details>
@@ -14,13 +15,15 @@ async function replicaAction(act,i){
   let data={}
   if(act==='replicaRegister')data={action:'register',path:$('#replicaPath').value.trim()}
   if(act==='replicaForget')data={action:'forget',key:replicaData.rows[i].id}
-  if(act==='replicaPreview'||act==='replicaApply'){
+  if(['replicaPreview','replicaApply','replicaUnion'].includes(act)){
     const r=replicaData.report,apply=act==='replicaApply'
     const keys=apply?r.keys:checkedDrives()
     if(!keys.length)throw Error('请先选择目标盘。')
     const deep=$('#replicaDeep').checked
+    const union=act==='replicaUnion'
+    const mode=apply?(r.mesh?'distribute':'apply'):(union||keys.length>1?'mesh':'preview')
     close()
-    return start('replica',{mode:apply?'apply':'preview',keys,token:apply?r.id:'',deep})
+    return start('replica',{mode,union,keys,token:apply?r.id:'',deep})
   }
   const d=replicaData=await call('replica',data)
   showDialog('多盘同步中心',`<p class="sub">同一手机的副本组成一组。当前来源 · ${esc(d.source)}</p>
@@ -29,7 +32,8 @@ async function replicaAction(act,i){
     <div class="searchbar"><input id="replicaPath" placeholder="目标备份根目录的完整路径"><button class="secondary" data-act="replicaRegister">登记副本</button></div>
     <p class="sub">增量同步只处理当前原图和目录。回收区及旧版归档请使用完整迁移。首次核对已有内容，以后复用记录。完成后重新打开本页查看预览。</p>
     <label class="pick"><input type="checkbox" id="replicaDeep">本次重新校验来源和目标原图</label>
-    <div class="actions">${button('replicaPreview','预览增量','primary')}</div>
+    <div class="actions">${button('replicaPreview','预览增量分发','primary')}${button('replicaUnion','预览双向或多盘合并')}</div>
+    <p class="sub">分发从当前库写入勾选的目标。合并还会将各盘独有原图补回当前库。同路径内容分叉时停止合并。</p>
     <h3>相册整理 · 仅手动执行</h3>
     <p class="sub">勾选上方目标，单独同步自建相册、成员、评分、标签、收藏、备注和动态规则。确认后会在各盘写入含明文路径的整理快照。</p>
     <select id="syncPolicy" aria-label="整理同步策略"><option value="merge">智能合并 · 冲突保留目标</option><option value="add">仅添加</option><option value="source">来源覆盖 · 包括整理删除</option></select>

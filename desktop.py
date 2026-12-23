@@ -653,6 +653,11 @@ class Controller:
             b.check(not self.exiting and not self.busy, '请等待当前任务结束。')
             self.check_location(params)
             b.check(not self.power.pending,'请先取消关机倒计时。')
+            if kind=='replica' and params.get('mode')=='distribute':
+                self.reports.clear()
+                self.preview=self.album_plan=None
+                self.invalidate_insights()
+                self.update(preview=None,album=None,versions=None,transfer=None,audit=None,rescue=None)
             if kind=='applyRescue':
                 r=self.reports.get('rescue')
                 b.check(r and r['id']==params.get('report') and r['count'],'请重新核验恢复清单。')
@@ -749,7 +754,7 @@ class Controller:
                 status, message = 'error', str(exc)[:800] or '任务未完成，请检查连接和磁盘。'
         finally:
             b.notify = old
-            if kind in ('backup', 'restore', 'repair', 'auto', 'applyRescue'):
+            if kind in ('backup', 'restore', 'repair', 'auto', 'applyRescue','replica'):
                 try:
                     self.refresh_catalog()
                 except Exception as exc:

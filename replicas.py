@@ -104,6 +104,9 @@ def panel(c,data):
 
 def run(c,data):
     mode=data['mode']
+    if mode in ('mesh','distribute'):
+        import mesh
+        return mesh.preview(c,data) if mode=='mesh' else mesh.apply(c,data)
     keys=data['keys']
     rows=selected(c,keys)
     if mode=='preview':
