@@ -23,6 +23,10 @@ Register backups of the same phone in **备份工具 → 多盘同步中心**. P
 
 Album edits require separate manual selection, preview and confirmation. Catalogue snapshots contain unencrypted paths. Use the safety report to inspect redundancy and preview repairs. Partial scans reuse earlier checks. Periodically run a full read-back.
 
+## Restore to phone
+
+Connect the original Android device and open **Restore to phone**. Review files missing from their original paths, possible moves and trash entries. Preview photos and videos, select any companion files, then review and explicitly confirm the list. The app checks SHA-256 and available space, creates missing folders, preserves existing files and attempts to restore modification times. After an interruption, check again and reselect unfinished items. Existing files with the same path and size are normally skipped without a hash check. Private app data, gallery favorites and cloud-only media are outside the scope of file recovery.
+
 ## Background operation
 
 Backup uses a WebView2 window when available and falls back to your browser. Pausing the page no longer expires the local service. After a worker crash, review schedules before resuming them in the recovered session. Scan again to resume interrupted transfers. Preserve the `window`, `_internal` and `.local` folders. Gallery filters and the last view are stored locally in plain text in `.local/window.json`.

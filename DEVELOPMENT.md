@@ -34,10 +34,15 @@ python -X utf8 -B build_release.py --portable-only
 
 各页的布局选择和复测重点见 [界面设计审查](界面设计审查.md)。可选的前端测试需要 Pillow、本机 Edge、Node.js 和 playwright-core。运行 `python -B -X utf8 qa_ui.py` 前，请保证 Node.js 能从项目或 NODE_PATH 找到 playwright-core。运行程序本身无需 Node.js。测试使用临时目录、模拟手机和被拦截的系统通知及关机调用。截图写入 `.local/ui-review/`，不会提交到 Git。
 
+## 恢复到手机测试
+
+运行 `python -B -X utf8 -m unittest test_phone_restore`，再运行 `python -B -X utf8 qa_return.py`。使用上面的 Edge 测试环境。前者覆盖模拟设备、ADB 分帧和临时目录内的 shell 写入脚本，后者使用模拟目标和真实媒体完成六种窗口宽度的交互测试。两者均无需连接手机。Android 厂商的媒体刷新与文件系统行为需单独在获准的测试机上验证。
+
 ## 模块
 
 | 位置 | 职责 |
 |---|---|
+| `phone_restore.py`、`web/return.js` | [恢复到手机](docs/v3.3.0.md)的只读检查、选片预检、单次授权与手机端回读 |
 | `virtual_albums.py`、`web/collections.js` | [我的相册](docs/virtual-albums.md)的 SQLite 引用、跨页选择、大图放大、导出计划与副本回读 |
 | `android_compat.py`、`web/devices.js` | 只读设备探测、品牌与系统识别、兼容扫描和逐文件读取、设备方案管理。按连接检测能力，不能仅凭品牌选择传输路径。 |
 | `mobile_index.py`、`web/mobile.js` | 手机相册、系统收藏、离线快照和单次目录范围。按设备、磁盘、根路径和策略隔离。快照仅供展示，生成预览时重新扫描选中目录。 |

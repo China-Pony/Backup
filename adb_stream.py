@@ -41,7 +41,7 @@ class BinaryShell:
         try:
             self.request('host:transport:' + self.serial)
             self.request('shell,v2,raw:' + self.command)
-            self.conn.settimeout(180)
+            self.conn.settimeout(getattr(self.data,'timeout',180))
             self.writer = Thread(target=self.send, daemon=True)
             self.writer.start()
             return self
@@ -74,11 +74,14 @@ class BinaryShell:
 
     def send(self):
         try:
-            for start in range(0, len(self.data), 32768):
-                chunk = self.data[start:start+32768]
+            chunks = (self.data[start:start+32768] for start in range(0,len(self.data),32768)) if isinstance(
+                self.data,(bytes,bytearray)) else iter(self.data)
+            for chunk in chunks:
+                if not 0<len(chunk)<=32768:
+                    raise ValueError('ADB 输入帧长度无效。')
                 self.conn.sendall(HEADER.pack(STDIN, len(chunk)) + chunk)
             self.conn.sendall(HEADER.pack(CLOSE_STDIN, 0))
-        except OSError as exc:
+        except Exception as exc:
             self.send_error = exc
             self.kill()
 
@@ -98,9 +101,9 @@ class BinaryShell:
                 self.code = data[0]
                 self.writer.join()
                 if self.code:
-                    raise OSError('手机读取失败。' + self.stderr.decode(errors='replace'))
+                    raise OSError(f'手机命令失败（{self.code}）。' + self.stderr.decode(errors='replace'))
                 if self.send_error:
-                    raise Disconnected('向手机发送文件清单时断开。') from self.send_error
+                    raise Disconnected('向手机发送数据时断开。') from self.send_error
             elif kind != CLOSE_STDIN:
                 raise OSError('ADB 返回了未知类型的分帧。')
         block = bytes(self.pending[:n])

@@ -108,6 +108,7 @@ let query = '',
 const title = {
   home: '备份概览',
   phone: '手机管理',
+  returnPhone:'恢复到手机',
   mobile: '手机相册',
   gallery: '照片浏览',
   stats: '统计中心',
@@ -139,7 +140,7 @@ async function call(op, data = {}) {
       body:JSON.stringify({op,locationId:state?.locationId,...data})
     })
     if(r.status===403)throw issue('session','会话已失效，请重新打开备份助手。')
-    if(r.ok&&op==='detailImage')return await r.blob()
+    if(r.ok&&(op==='detailImage'||op==='returnPixels'))return await r.blob()
     const body=await r.json()
     if(!r.ok)throw issue('http',body.error||'本地接口返回异常。')
     return body
@@ -168,6 +169,7 @@ function showDialog(heading, body) {
 }
 const close = () => $('dialog').close()
 const introductions={
+  returnPhone:'核对电脑备份中在原路径找不到的文件，选定后再写回原手机。',
   mobile:'查看手机相册和本地副本，按相册选择同步范围。',settings:'管理外观、窗口和备份偏好。',home:'',phone:'管理 USB 连接，查看手机电量和存储空间。',gallery:'离线浏览当前备份中的照片和视频，预览不会修改原图。',stats:'查看相册占用、备份覆盖率和待备份文件。',history:'查看备份批次、历史版本和回收区。',search:'搜索当前原图和旧版归档，恢复时另存副本。',tools:'检查数据安全、管理副本或调整传输设置。'
 }
 function openMenu(open) {
@@ -198,6 +200,7 @@ function go(next) {
   paint()
   window.scrollTo(0, 0)
   storePage()
+  if(next==='returnPhone'&&rtReady()&&(!state.returnScan||!rtChoice.size)&&!state.returnResult)start('returnScan').catch(e=>toast(e.message))
   if(next==='mobile'&&!state.busy&&(!album?.mobile||state.album!==album.id||state.preview?.mobile))
     start('mobile').catch(e=>toast(e.message))
   if (next==='gallery' && !state.album && !state.busy) start('album',{videos:true}).catch(e=>toast(e.message))
@@ -232,6 +235,8 @@ async function update(op = 'state', data = {}) {
     photoStart=0
     if ($('#largePhoto')) close()
   }
+  const enteredOnline=state?.connection!=='online'&&next.connection==='online'
+  if((state?.returnScan!==next.returnScan||state?.returnPlan!==next.returnPlan)&&$('#rtConfirm,#rtMedia'))close()
   state = next
   await loadPage(stamp)
   if(stamp!==serial)return
@@ -267,6 +272,14 @@ async function update(op = 'state', data = {}) {
     if (stamp!==serial) return
     dashboard=report
     revision=''
+  }
+  if(view==='returnPhone'&&!state.busy){
+    if(enteredOnline&&rtReady()&&!state.returnScan&&!state.returnResult&&op!=='start'){
+      await start('returnScan')
+      return
+    }
+    await rtLoad(stamp)
+    if(stamp!==serial)return
   }
   applyPage()
   paint()
@@ -421,7 +434,7 @@ function paint() {
     s.phone,s.profiles,
     s.locationId,s.wireless,s.language,s.updates,s.theme,s.welcome,s.standalone,s.tray,s.trayStatus,s.windowMode,s.recoveryHold,s.patrol,s.rules,
     s.mobileWarning,s.album,s.alerts,s.limit,s.stats,s.space,s.autoNote,s.interval,s.chargingOnly,s.batteryMin,s.remind,s.activity,
-    s.audit, s.omissions, s.duplicates, s.automatic, s.health?.checked, s.transfer, s.versions,
+    s.returnScan,s.returnPlan,s.returnResult,s.audit, s.omissions, s.duplicates, s.automatic, s.health?.checked, s.transfer, s.versions,
     s.storage?.exists,
     s.storage?.current,
     s.storage?.recycle,
@@ -446,7 +459,9 @@ function paint() {
   const focused = $('#page').contains(active) && active.id && active.id!=='page' ? active.id : ''
   const val = $('#query')?.value
   const expanded = $('.preview details')?.open && $('.preview')?.dataset.preview===s.preview?.id
-  $('#page').innerHTML = { home, phone, history: historyView, search: searchView, tools, settings:settingsPage, stats:statsPage, gallery:galleryPage, mobile:mobilePage }[view]()
+  $('#page').innerHTML = { home, phone, returnPhone:returnPage, history: historyView, search: searchView, tools, settings:settingsPage, stats:statsPage, gallery:galleryPage, mobile:mobilePage }[view]()
+  if(view==='returnPhone')drawReturn()
+  else rtObserver?.disconnect()
   if (view==='gallery') drawPhotos()
   if (view==='mobile') drawMobile()
   else coverObserver?.disconnect()
@@ -584,6 +599,7 @@ function paging(start, total, step) {
 }
 function searchView() {
   return `<section class="panel recovery"><div class="headline"><h2>查找文件</h2>
+ ${button('returnPhone','恢复到手机','link','phone')}
  ${button('bin', '打开回收区查找旧版本', 'link', 'archive', state.storage?.recycle ? '' : 'disabled')}
  </div><form class="searchbar" id="find"><input id="query" placeholder="输入文件名或目录，例如 IMG_2026、DCIM/Camera" aria-label="搜索文件名或目录" value="${esc(query)}" required maxlength="256">
  <button class="primary">${icon('search')}查找</button></form>
@@ -913,7 +929,7 @@ function preferences() {
     <p>备份完成、USB 中断、任务失败或检测到磁盘风险时提醒。Windows 通知设置可能影响显示。开启并保存后会发送测试通知。</p>
     <div class="actions">${button('close','取消')}${button('savePrefs','保存设置','primary')}</div>`)
 }
-const taskNames={relayRetry:'补齐副本',replica:'多盘同步',mobile:'手机相册',aiRun:'本地分析',aiDownload:'下载模型',exportAlbum:'导出相册',vaultSave:'加密快照',vaultCheck:'加密核验',vaultRestore:'解密另存',ruleTest:'规则预览',rescue:'恢复核验',applyRescue:'灾难恢复',backup:'手动备份',auto:'自动备份',scan:'扫描',space:'空间检查',stats:'统计',album:'相册',power:'关机',alert:'通知',health:'硬盘健康',refresh:'刷新',test:'测速',repair:'修复',audit:'完整性检查',verify:'校验',restore:'恢复',migrate:'复制迁移',compare:'比较',duplicates:'重复检查',omissions:'遗漏检查',versions:'历史版本',purge:'清理回收区',recoverVersions:'恢复版本',install:'安装工具'}
+const taskNames={returnScan:'检查手机缺失项',returnPlan:'预检恢复清单',returnWrite:'恢复到手机',relayRetry:'补齐副本',replica:'多盘同步',mobile:'手机相册',aiRun:'本地分析',aiDownload:'下载模型',exportAlbum:'导出相册',vaultSave:'加密快照',vaultCheck:'加密核验',vaultRestore:'解密另存',ruleTest:'规则预览',rescue:'恢复核验',applyRescue:'灾难恢复',backup:'手动备份',auto:'自动备份',scan:'扫描',space:'空间检查',stats:'统计',album:'相册',power:'关机',alert:'通知',health:'硬盘健康',refresh:'刷新',test:'测速',repair:'修复',audit:'完整性检查',verify:'校验',restore:'恢复',migrate:'复制迁移',compare:'比较',duplicates:'重复检查',omissions:'遗漏检查',versions:'历史版本',purge:'清理回收区',recoverVersions:'恢复版本',install:'安装工具'}
 async function taskHistory() {
   reportData=await call('tasks')
   const labels={success:'完成',error:'失败',stopped:'已取消',warning:'警告',info:'提示'}
@@ -1415,6 +1431,7 @@ function updateSelection() {
   for (const el of document.querySelectorAll('[data-act=libRecover],[data-act=libDelete]')) el.disabled=!selected.size
 }
 async function handle(act, i) {
+  if(act.startsWith('rt'))return rtHandle(act,i)
   if(act.startsWith('replica'))return replicaAction(act,i)
   if (Object.hasOwn(title, act)) {
     close()
@@ -1916,6 +1933,7 @@ document.addEventListener('change', (e) => {
 })
 $('dialog').addEventListener('close', () => {
   if ($('dialog').open) return // a queued close must not clear a newly opened picker
+  rtRelease()
   previewRows=[]
   if (imageUrl) URL.revokeObjectURL(imageUrl)
   pcRequest++

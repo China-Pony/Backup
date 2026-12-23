@@ -2,6 +2,7 @@
 // Translate UI strings only. File rows, paths, user inputs and report bodies stay verbatim.
 const enLabels={
  '设备兼容性':'Device compatibility','设备方案':'Device profiles','管理方案':'Manage profiles','检查媒体遗漏':'Check coverage','选择保存位置':'Choose destination','重新检测':'Check again',
+ '恢复到手机':'Restore to phone','检查手机':'Check phone','重新检查':'Check again','核对恢复清单':'Review restore','确认恢复到原手机':'Restore to the original phone',
  '手机相册':'Phone albums','手机相册同步中心':'Phone album sync','读取手机相册':'Scan phone albums',
  '刷新本地':'Refresh local index','预览选中相册':'Preview selected albums','手机收藏':'Phone favorites',
  '系统相册':'System albums','其他应用':'Other apps','全部媒体':'All media','查看备份':'Browse backup',

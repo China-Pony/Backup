@@ -38,6 +38,8 @@ import wireless
 import vault
 import reuse
 import folder_store as files
+import resume
+import phone_restore as handback
 import platform_tools
 import timing
 
@@ -198,6 +200,7 @@ class Controller:
         self.power = task_tools.Countdown()
         self.armed = False
         self.reports = {}
+        self.return_scan=self.return_plan=self.return_result=None
         self.gallery_rows={}
         self.vision=vision.config(pref.get('vision',{}))
         self.cache=previews.Cache(self.settings,pref)
@@ -229,6 +232,7 @@ class Controller:
                           roots=pref.get('roots',b.ROOTS.split()), allFiles=pref.get('allFiles',False),
                           check=pref.get('check','disk'),
                           connectionInfo='', storage=None, packs=[], preview=None, job=None,
+                          returnScan=None,returnPlan=None,returnResult=None,
                           recovered='', problem='', automatic=bool(self.auto_device),
                           album=None,alerts=pref.get('alerts') is True,limit=pref.get('limit',0),
                           stats=None,space=None,autoNote='',interval=pref.get('interval',0),
@@ -319,6 +323,9 @@ class Controller:
         self.update(automatic=bool(automatic),autoNote='',album=None,stats=None,space=None,audit=None, omissions=None, duplicates=None, health=None,
                     transfer=None, versions=None)
         # No worker may own the process-wide transfer target during the switch.
+        self.clear_return()
+        self.return_result=None
+        self.update(returnResult=None)
         self.album_transfer=self.mesh_plan=self.coverage=self.replica_report=self.replica_plan=None
         b.ROOT, self.volume = root, identity
         self.records = records
@@ -410,6 +417,7 @@ class Controller:
             if not self.busy and not self.reload_catalog:
                 self.reload_catalog = True
                 self.records = []
+                self.clear_return()
                 self.preview = self.restored = None
                 self.reports.clear()
                 self.album_plan=self.exported=None
@@ -589,6 +597,11 @@ class Controller:
             if self.state['connection']!='online':
                 self.routed=None
                 self.auto_seen=False
+            if self.return_scan and (self.state['connection']!='online' or self.connected!=self.return_scan['device']):
+                self.clear_return()
+            if self.return_plan and time.monotonic()-self.return_plan['created']>=handback.TTL:
+                self.return_plan=None
+                self.update(returnPlan=None)
             if self.preview and (self.state['connection'] != 'online' or self.preview[0] != self.connected):
                 self.preview = None
                 self.update(preview=None)
@@ -630,7 +643,7 @@ class Controller:
             return
         if self.auto_seen and (not interval or time.monotonic()<self.next_auto):
             return
-        if self.preview or self.state['mode']!='append':
+        if self.preview or self.return_plan or self.state['mode']!='append':
             self.update(autoNote='当前有待确认预览或处于镜像模式，暂不自动执行。')
             return
         phone=self.state['phone']
@@ -645,15 +658,50 @@ class Controller:
         self.update(autoNote='')
         self.start(dict(kind='auto'))
 
+    def clear_return(self):
+        self.return_scan=self.return_plan=None
+        self.update(returnScan=None,returnPlan=None)
+
+    def return_request(self,params):
+        report=self.return_scan
+        b.check(report and params.get('id')==report['id'],'请重新检查原手机。')
+        return report
+
     def start(self, params):
         kind = params.get('kind')
         b.check(kind in ('refresh','scan','backup','verify','restore','test','install',
                          'audit','repair','omissions','duplicates','auto','compare','migrate','replica','relayRetry',
-                         'versions','recoverVersions','purge','stats','space','album','mobile','aiRun','aiDownload','exportAlbum','rescue','applyRescue','ruleTest','vaultSave','vaultRestore','vaultCheck'), '无效任务。')
+                         'returnScan','returnPlan','returnWrite','versions','recoverVersions','purge','stats','space','album','mobile','aiRun','aiDownload','exportAlbum','rescue','applyRescue','ruleTest','vaultSave','vaultRestore','vaultCheck'), '无效任务。')
         with self.lock:
             b.check(not self.exiting and not self.busy, '请等待当前任务结束。')
             self.check_location(params)
             b.check(not self.power.pending,'请先取消关机倒计时。')
+            if kind in ('returnScan','returnPlan','returnWrite'):
+                b.check(not self.state['paused'] and not self.state.get('recoveryHold'),'请恢复连接并核对计划后再操作。')
+            if kind=='returnPlan':
+                handback.pick(self.return_request(params),params.get('ids'))
+                self.return_plan=None
+                self.update(returnPlan=None)
+            if kind=='returnWrite':
+                report=self.return_request(params)
+                plan=self.return_plan
+                b.check(plan and plan['report']==report['id'] and plan['id']==params.get('plan')
+                        and params.get('confirm') is True and time.monotonic()-plan['created']<handback.TTL,
+                        '请先核对恢复清单并明确确认写入原手机。')
+                # Bind a single-use, server-side selection. Never accept output paths.
+                params=dict(kind=kind,report=report,plan=plan)
+                self.clear_return()
+                self.preview=self.album_plan=None
+                self.invalidate_insights()
+                for key in ('album','omissions'):
+                    self.reports.pop(key,None)
+                self.update(preview=None,album=None,omissions=None)
+                self.last_detail=0
+            if kind in ('returnScan','returnWrite'):
+                self.return_result=None
+                self.update(returnResult=None)
+            if kind in ('returnScan','backup','auto','repair','migrate','relayRetry','purge','applyRescue','refresh','replica'):
+                self.clear_return()
             if kind in ('backup','auto','applyRescue','repair','migrate','relayRetry') or kind=='replica' and params.get('mode') in ('preview','mesh','inspect'):
                 self.mesh_plan=self.coverage=self.replica_report=self.replica_plan=None
             if kind=='replica' and params.get('mode')=='distribute':
@@ -749,7 +797,7 @@ class Controller:
                 self.profile.learn({'write': (timing.cost('write', size, files), elapsed)})
         except Exception as exc:
             self.last_ping = 0
-            if isinstance(exc, Stopped) or (self.stop.is_set() and isinstance(exc, Disconnected)):
+            if isinstance(exc, Stopped) or (self.stop.is_set() and (isinstance(exc, Disconnected) or kind=='returnWrite')):
                 status = 'stopped'
                 message = ('备份已暂停。重新扫描可继续，已完成的包会跳过。'
                            if kind == 'backup' else '已停止。')
@@ -876,6 +924,30 @@ class Controller:
         return policies.filtered(b.inventory(self.state['roots'],self.state['allFiles']),self.state['rules'])
 
     def execute(self, kind, params):
+        if kind in ('returnScan','returnPlan','returnWrite'):
+            device=self.phone()
+            volume=destinations.check(b.ROOT,self.volume)
+            with resume.exclusive(b.ROOT):
+                if kind=='returnScan':
+                    report=handback.scan(device,volume,self.settings)
+                    with self.lock:
+                        self.return_scan=report
+                        self.update(returnScan=report['id'])
+                    return ''
+                if kind=='returnPlan':
+                    report=self.return_request(params)
+                    preview=handback.plan(report,params['ids'])
+                    with self.lock:
+                        self.return_plan=preview
+                        self.update(returnPlan=preview['id'])
+                    return ''
+                receipt=dict(id=secrets.token_hex(12),completed=[],failed='',count=len(params['plan']['ids']))
+                try:
+                    return handback.restore(params['report'],params['plan'],receipt,self.settings)
+                finally:
+                    with self.lock:
+                        self.return_result=receipt
+                        self.update(returnResult=receipt['id'])
         if kind=='relayRetry':
             return relay.retry(self,params)
         if kind=='replica':
@@ -1235,6 +1307,8 @@ class Controller:
     def video_file(self,album,index):
         with self.lock:
             self.api(dict(op='video',id=album,index=index))
+            if self.return_scan and album==self.return_scan['id']:
+                return handback.original(handback.entry(self.return_scan,index)).open('rb')
             entry=self.reports['album']['entries'][index]
             return gallery.photo_path(entry).open('rb')
 
@@ -1323,6 +1397,30 @@ class Controller:
 
     def api(self, data):
         op = data.get('op')
+        if op in ('returnData','returnImage','returnPixels') or (
+                op=='video' and self.return_scan and data.get('id')==self.return_scan['id']):
+            with self.lock:
+                self.check_location(data)
+                b.check(not self.busy,'请等待当前任务完成。')
+                if op=='returnData' and data.get('part')=='receipt':
+                    b.check(self.return_result and data.get('id')==self.return_result['id'],'本次恢复结果已过期。')
+                    return self.return_result
+                report=self.return_request(data)
+                destinations.check(b.ROOT,report['volume'])
+                if op=='returnData':
+                    if data.get('part')=='preview':
+                        b.check(self.return_plan and data.get('plan')==self.return_plan['id'],'恢复清单已过期。')
+                        return self.return_plan
+                    return report['public']
+                row=handback.entry(report,data.get('index'))
+                path=handback.original(row)
+                if op=='video':
+                    b.check(row['kind']=='视频','请选择视频。')
+                    return dict(size=row['size'])
+                b.check(row['kind']=='照片','请选择照片。')
+            if op=='returnPixels':
+                return gallery.detail_image(path)
+            return gallery.render(path,data.get('large') is True)
         if op=='relayStatus':
             with self.lock:
                 b.check(not self.busy,'请等待当前任务结束。')
