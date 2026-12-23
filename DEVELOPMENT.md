@@ -39,6 +39,7 @@ python -X utf8 -B build_release.py --portable-only
 | 位置 | 职责 |
 |---|---|
 | `virtual_albums.py`、`web/collections.js` | [我的相册](docs/virtual-albums.md)的 SQLite 引用、跨页选择、大图放大、导出计划与副本回读 |
+| `mobile_index.py`、`web/mobile.js` | 手机相册、系统收藏、离线快照和单次目录范围。按设备、磁盘、根路径和策略隔离。快照仅供展示，生成预览时重新扫描选中目录。 |
 | `gallery.py` | 从目录索引生成离线相册，按需读取 EXIF 和相似特征，按页解码缩略图和大图 |
 | `disaster.py` | 索引快照校验、按时间点另存、索引重建与跨盘修复 |
 | `policies.py` | 排除规则过滤、镜像保护与可移植策略校验 |

@@ -470,3 +470,32 @@ dialog:has(#visionPanel){width:min(790px,94vw)}
 .aiPerson .actions{margin:10px 0;flex-wrap:wrap}
 .aiPerson input,.aiPerson select{max-width:100%}
 #aiImage p{white-space:pre-wrap}
+
+/* Phone albums */
+.mobile-head progress{flex:1;min-width:95px;max-width:100%}
+.mobile-head details{overflow-wrap:anywhere}
+.mobile-head summary{cursor:pointer;color:var(--deep)}
+.mobile-library .checkline,.mobile-card label{display:flex;align-items:center;gap:6px;cursor:pointer}
+.mobile-library input[type=search]{width:min(100%,280px)}
+#mobileActions{position:sticky;top:8px;background:var(--soft);border:1px solid var(--line);border-radius:14px;padding:10px 14px;z-index:2;margin-top:14px;box-shadow:var(--shadow)}
+#mobileActions .sub{margin-top:6px}
+#mobileGrid h3{margin:24px 0 12px;display:flex;align-items:center;gap:9px}
+.mobile-cards{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,195px),1fr));gap:20px 16px}
+.mobile-card{min-width:0;display:flex;flex-direction:column;justify-content:space-between}
+.mobile-card>.between{font-size:13px;color:var(--muted);margin-top:4px;border-top:1px solid var(--line)}
+.mobile-tile{display:block;text-align:left;position:relative;width:100%;overflow-wrap:anywhere}
+.mobile-tile .photo-box,.mobile-empty{aspect-ratio:1.55;display:grid;place-items:center;background:var(--soft);border-radius:15px;overflow:hidden}
+.mobile-tile:hover img{transform:scale(1.05)}
+.mobile-tile strong{display:block;margin:10px 0 2px;font-size:16px}
+.mobile-tile small{font-weight:400}
+.mobile-empty .ico{width:42px;height:42px;color:var(--blue);opacity:.6}
+.mobile-status{position:absolute;top:10px;left:10px;padding:4px 9px;font-size:12px;border-radius:8px;color:white;background:#143452dc}
+.mobile-status.change{background:#8d4306f2}
+@media(max-width:600px){
+ .mobile-cards{grid-template-columns:repeat(2,minmax(0,1fr));gap:16px 12px}
+ .mobile-card .between{gap:4px}
+ .mobile-card .link{padding:6px 0}
+ .mobile-status{top:5px;left:5px;padding:2px 5px}
+ #mobileActions{top:0;position:static}
+ .mobile-tile strong{font-size:14px}
+}

@@ -6,6 +6,7 @@ const currentCollection=()=>album?.collections?.find(item=>item.id===collectionI
 
 const addingTo=()=>album?.collections?.find(item=>item.id===addingId)
 function collectionRows(){
+  if(mobileScope)return activeMobile()?.rows||[]
   const active=currentCollection()
   if(active) return active.rows
   const target=addingTo()
@@ -26,6 +27,7 @@ function setPicked(i,on){
   pickedBytes+=(on?1:-1)*album.items[i][1]
 }
 function switchCollection(id,adding=''){
+  mobileScope=''
   aiResult=null
   addingId=adding
   resetPicked()

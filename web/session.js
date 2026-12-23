@@ -53,7 +53,7 @@ function storePage(immediate=false) {
   clearTimeout(saveTimer)
   if(!state||restorePage||!restoreStarted||closedApp||state.busy||!state.storage)return
   const page={view,top:Math.round(window.scrollY),gridTop:$('#virtualPane')?.scrollTop||0}
-  if(view==='gallery'&&album)Object.assign(page,{photoQ,photoMonth,photoOrder,photoFilter,photoStart,virtualMode,collectionId})
+  if(view==='gallery'&&album)Object.assign(page,{photoQ,photoMonth,photoOrder,photoFilter,photoStart,virtualMode,collectionId,mobileScope})
   const stamp=state.locationId+JSON.stringify(page)
   if(stamp===remembered)return
   const save=()=>{
@@ -72,7 +72,9 @@ async function loadPage(stamp){
   restorePage=old
   view=old.view
   revision=''
-  if(view==='gallery'&&!state.album){
+  if(view==='mobile'||(view==='gallery'&&old.mobileScope)){
+    try{await start('mobile')}catch(e){restorePage=null;toast(e.message)}
+  }else if(view==='gallery'&&!state.album){
     // Rebuild only the read-only album report. Never replay pending jobs.
     try{await start('album',{videos:true})}catch(e){restorePage=null;toast(e.message)}
   }else if(view==='stats'&&!state.stats){
@@ -86,6 +88,7 @@ function applyPage(){
   restorePage=null
   if(state.locationId!==restoreLocation)return
   if(view==='gallery'&&album){
+    mobileScope=old.mobileScope||''
     photoQ=old.photoQ||''
     photoMonth=old.photoMonth||''
     photoOrder=['new','old','big'].includes(old.photoOrder)?old.photoOrder:'new'

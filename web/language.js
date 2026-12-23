@@ -1,6 +1,10 @@
 'use strict'
 // Translate UI strings only. File rows, paths, user inputs and report bodies stay verbatim.
 const enLabels={
+ '手机相册':'Phone albums','手机相册同步中心':'Phone album sync','读取手机相册':'Scan phone albums',
+ '刷新本地':'Refresh local index','预览选中相册':'Preview selected albums','手机收藏':'Phone favorites',
+ '系统相册':'System albums','其他应用':'Other apps','全部媒体':'All media','查看备份':'Browse backup',
+ '返回手机相册':'Back to phone albums','按名称或路径搜索':'Search by name or path',
  '添加照片和视频':'Add photos and videos','确认加入':'Confirm additions','返回相册':'Back to album',
  '勾选后点「确认加入」。已在相册中的项目会自动隐藏。':'Select items and confirm. Existing album items are hidden.',
  '我的相册':'My albums','全部原件':'All originals','新建相册':'New album','创建相册':'Create album',

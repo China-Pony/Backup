@@ -19,6 +19,7 @@ import insights
 import gallery
 import studio
 import previews
+import mobile_index as mobile
 import vision
 import vision_models
 import base64
@@ -356,12 +357,12 @@ class Controller:
         p = self.state['preview']
         if p:
             estimate = timing.preview(p['usbBytes'], p['usbCount'], p['packs'],
-                                      'files-'+self.effective_check(), self.factors(), p.get('partial'),
+                                      'files-'+self.effective_check(p['mode']), self.factors(), p.get('partial'),
                                       p['localWork'])
             self.update(preview=dict(p, estimate=estimate))
 
-    def effective_check(self):
-        return 'original' if self.state['mode'] == 'mirror' else self.state['check']
+    def effective_check(self,mode=None):
+        return 'original' if (mode or self.state['mode']) == 'mirror' else self.state['check']
 
     def refresh_storage(self):
         """Sample only volume metadata, including during transfers and when USB is paused."""
@@ -409,6 +410,11 @@ class Controller:
     def update(self, **fields):
         with self.lock:
             self.state.update(fields)
+            if {'roots','allFiles','rules'} & fields.keys():
+                report=self.reports.get('album')
+                if report and report.get('mobile') and report['_mobileScope']!=mobile.policy(self.state):
+                    self.reports.pop('album',None)
+                    self.state['album']=None
 
     def alert(self, text):
         if not self.state['alerts']:
@@ -586,7 +592,7 @@ class Controller:
         kind = params.get('kind')
         b.check(kind in ('refresh','scan','backup','verify','restore','test','install',
                          'audit','repair','omissions','duplicates','auto','compare','migrate',
-                         'versions','recoverVersions','purge','stats','space','album','aiRun','aiDownload','exportAlbum','rescue','applyRescue','ruleTest','vaultSave','vaultRestore','vaultCheck'), '无效任务。')
+                         'versions','recoverVersions','purge','stats','space','album','mobile','aiRun','aiDownload','exportAlbum','rescue','applyRescue','ruleTest','vaultSave','vaultRestore','vaultCheck'), '无效任务。')
         with self.lock:
             b.check(not self.exiting and not self.busy, '请等待当前任务结束。')
             self.check_location(params)
@@ -620,7 +626,8 @@ class Controller:
                 if p and p['warning']:
                     raise ValueError(p['warning'])
                 b.check(self.preview and p and p['id'] == params.get('preview')
-                        and p['actions'] and not p['warning'] and p['mode'] == self.state['mode'],
+                        and p['actions'] and not p['warning'] and p['mode']==self.preview[3].mode
+                        and (p.get('mobile') or p['mode']==self.state['mode']),
                         '请先重新扫描，确认待备份清单。')
                 if p.get('danger'):
                     b.check(params.get('safety')==p['id'],'请再次确认大批量镜像移除。')
@@ -629,12 +636,13 @@ class Controller:
             if kind == 'repair':
                 report = self.reports.get('audit')
                 b.check(report and report['id'] == params.get('report'), '请重新检查当前备份。')
-            if kind in ('scan','refresh','test','repair','auto','migrate'):
+            if (kind in ('scan','refresh','test','repair','auto','migrate') or
+                    kind in ('album','mobile') and (self.state['preview'] or {}).get('mobile')):
                 self.preview = None
                 self.update(preview=None)
             if kind in ('backup','auto','purge','repair','migrate','scan','refresh','space','stats'):
                 self.invalidate_insights()
-            if kind in ('backup','auto','repair','migrate','refresh','album'):
+            if kind in ('backup','auto','repair','migrate','refresh','album','mobile'):
                 self.reports.pop('album',None)
                 self.album_plan=None
                 self.update(album=None)
@@ -691,7 +699,7 @@ class Controller:
                 except Exception as exc:
                     status, message = 'error', str(exc)
             with self.lock:
-                if status=='success' and kind in ('backup','auto'):
+                if status=='success' and kind in ('backup','auto') and not (self.state['preview'] or {}).get('mobile'):
                     self.remember('backup')
                 if status=='success' and kind in ('audit','repair') and not self.reports['audit']['quick']:
                     self.remember('audit')
@@ -848,11 +856,27 @@ class Controller:
                 self.exported=(folder,plan['volume'])
                 self.album_plan=None
             return f"已导出并校验 {plan['count']} 个原件，保存到 {folder}"
-        if kind=='album':
+        if kind in ('album','mobile'):
             volume=destinations.check(b.ROOT,self.volume)
+            snapshot=None
+            if kind=='mobile':
+                path=mobile.cache(self.settings,volume)
+                owner=files.load()['device']
+                if params.get('online') is True:
+                    device=self.phone()
+                    b.check(not owner or owner==device,'备份库属于另一部手机，请先切换保存位置。')
+                    self.progress('phase',label='查找手机相册')
+                    rows=self.inventory()
+                    destinations.check(b.ROOT,volume)
+                    snapshot=mobile.capture(path,device,self.state,rows)
+                    self.update(mobileWarning='')
+                else:
+                    snapshot=mobile.read(path,owner or self.connected,self.state)
             report=gallery.scan(self.settings.with_name('photo-dates.json'),params.get('dates') is True,
-                                params.get('videos') is True,params.get('similar') is True,self.gallery_rows)
+                                kind=='mobile' or params.get('videos') is True,params.get('similar') is True,self.gallery_rows)
             self.gallery_rows=report.pop('_indexed')
+            if kind=='mobile':
+                mobile.build(report,snapshot,self.state)
             destinations.check(b.ROOT,volume)
             try:
                 albums.initialize(self.album_db,report,volume)
@@ -958,16 +982,40 @@ class Controller:
         if kind in ('scan','test'):
             roots = self.state['roots']
             self.progress('phase', label='正在扫描手机目录')
-            rows = self.inventory()
+            scope=params.get('mobile') if kind=='scan' else None
+            mode=self.state['mode']
+            if kind=='scan' and 'mobile' in params:
+                roots=mobile.selection(self.reports.get('album'),scope,device,self.state)
+                rows=policies.filtered(b.inventory(roots,self.state['allFiles']),self.state['rules'])
+                b.check(all(r in rows.directories for r in roots),'所选相册已不可用，请重新读取手机相册。')
+                b.check(b.connect()==device,'手机已更换，请重新扫描。')
+                mode=scope.get('mode',mode)
+                b.check(mode in ('append','mirror'),'未知相册同步模式。')
+                scope=dict(id=scope['id'],paths=roots,mode=mode)
+            else:
+                rows=self.inventory()
             if kind == 'test':
                 b.probe(rows)
                 return '样本测速完成。缓存会影响重复测试，以下为本次测量结果。'
             b.check(all(m.get('device',device) == device for _,m in self.records),
                     '手机与已有备份不匹配，请换回原手机。')
+            volume=destinations.check(b.ROOT,self.volume)
+            path=mobile.cache(self.settings,volume)
+            if path.is_file():
+                try:
+                    mobile.capture(path,device,self.state,rows,roots if scope else None)
+                except OSError:
+                    # A failure writing the optional view must not invalidate the backup.
+                    self.update(mobileWarning='相册索引保存失败，请在手机相册页刷新。')
+                else:
+                    self.update(mobileWarning='')
+                if not scope and self.reports.get('album',{}).get('mobile'):
+                    self.reports.pop('album',None)
+                    self.update(album=None)
             fresh = params.get('fresh') is True
             self.progress('phase', label='比较手机和电脑目录')
-            plan = files.Plan(rows, device, roots, self.state['allFiles'], self.state['mode'], fresh,
-                              rules=self.state['rules'],verify_all=self.effective_check()=='original')
+            plan = files.Plan(rows, device, roots, self.state['allFiles'], mode, fresh,
+                              rules=self.state['rules'],verify_all=self.effective_check(mode)=='original')
             delta, new = plan.delta, plan.new
             # Include both the transport staging tree and the final Explorer path.
             overhead=destinations.units(b.ROOT / '.resume-00000000' / 'files-00000000')+1
@@ -990,7 +1038,7 @@ class Controller:
                                          copies=len(plan.copies), renames=len(plan.renames),
                                          moveBytes=b.total(plan.rename_rows),localWork=plan.local_work,
                                          new=new, changed=len(delta)-new, skipped=len(rows)-len(delta),
-                                         roots=roots, summary=summary, warning='', packs=len(plan.batches),
+                                         roots=roots, mobile=scope, summary=summary, warning='', packs=len(plan.batches),
                                          mode=plan.mode, actions=plan.actions, absent=len(plan.absent),
                                          remove=len(plan.recycled) if plan.mode == 'mirror' else 0,
                                          missing=len(plan.missing), prune=len(plan.prune), create=len(plan.new_dirs),
@@ -1032,7 +1080,7 @@ class Controller:
             self.progress('phase', label='检查空间与备份清单')
             b.check(volume and destinations.check(b.ROOT,volume)==volume,'目标磁盘已改变，请重新扫描。')
             try:
-                files.run(plan, self.effective_check())
+                files.run(plan, self.effective_check(plan.mode))
                 return
             except Disconnected as exc:
                 if attempt == MAX_RETRIES:
@@ -1152,6 +1200,14 @@ class Controller:
 
     def api(self, data):
         op = data.get('op')
+        if op=='mobileChanges':
+            with self.lock:
+                self.check_location(data)
+                report=self.reports.get('album')
+                index=data.get('index')
+                b.check(not self.busy and report and report.get('mobile') and report['id']==data.get('id')
+                        and type(index)==int and 0<=index<len(report['mobile']['groups']),'请刷新相册。')
+                return dict(items=mobile.changes(report,index))
         if op=='vision':
             with self.lock:
                 self.check_location(data)

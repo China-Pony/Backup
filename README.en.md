@@ -15,6 +15,10 @@ Back up photos, videos and associated files to a Windows folder. Original bytes 
 
 Backup uses a WebView2 window when available and falls back to your browser. Pausing the page no longer expires the local service. After a worker crash, review schedules before resuming them in the recovered session. Scan again to resume interrupted transfers. Preserve the `window`, `_internal` and `.local` folders. Gallery filters and the last view are stored locally in plain text in `.local/window.json`.
 
+## Phone albums
+
+Open **Phone albums → Scan phone albums** to index local media and Android favorites in the selected backup folders. Check one or more folders and preview the changes. A one-time mirror applies only to the selected trees. Append mode keeps older files. The operation never writes back to the phone. Protected galleries, cloud-only media and custom cover order may be unavailable. Offline indexes in `.local/mobile-*.json` contain unencrypted relative paths and favorite flags. Keep these files private.
+
 ## Personal albums
 
 Open the gallery with your backup selected. Inspect thumbnails, zoom and pan photos at full resolution or play a video, then select items across pages. Create an album or add to an existing one. Removing items or deleting an album changes only the local references in `.local/albums.sqlite3`. Keep this file when upgrading.

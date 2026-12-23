@@ -32,11 +32,19 @@ async function check() {
     await page.locator('[data-act=scan]').first().waitFor()
     for (const width of [320,375,768,820,1024,1440]) {
       await page.setViewportSize({width,height:width>1024?960:800})
-      for (const view of ['home','phone','search','history','tools','stats','gallery','settings']) {
+      for (const view of ['home','phone','search','history','tools','stats','mobile','gallery','settings']) {
         if(width<=800) await page.locator('#menu').click()
         await page.locator('[data-nav='+view+']').click()
         await page.locator('#page[data-view='+view+']').waitFor()
         if(view==='stats') await page.locator('#chartKey').waitFor()
+        if(view==='mobile') {
+          await page.locator('#mobileGrid .mobile-card').first().waitFor()
+          if(width===320) {
+            await click('mobileRead')
+            await page.waitForFunction(()=>album?.mobile?.date&&!state.busy)
+          }
+          await page.locator('.mobile-card img').first().waitFor()
+        }
         if(view==='gallery') await page.waitForFunction(()=>document.querySelector('.photo-box') &&
           ![...document.querySelectorAll('.photo-box')].some(el=>el.textContent==='加载中'))
         await layout(width+view)
@@ -52,6 +60,29 @@ async function check() {
         }
       }
     }
+    await page.locator('[data-nav=mobile]').click()
+    await page.getByText('手机收藏',{exact:true}).click()
+    await page.waitForFunction(()=>view==='gallery'&&photoRows.length===1)
+    await page.selectOption('#photoFilter','videos')
+    assert.equal(await page.evaluate(()=>photoRows.length),0)
+    await page.selectOption('#photoFilter','')
+    assert.equal(await page.evaluate(()=>photoRows.length),1)
+    await click('mobile')
+    await page.fill('#mobileQuery','假期')
+    await page.locator('[data-mobile]').check()
+    await click('mobileInfo')
+    await layout('phone folder')
+    await click('mobileDiff')
+    await page.locator('#detailRows').waitFor()
+    assert.match(await page.locator('#detailRows').innerText(),/旅行照片.jpg/)
+    await click('close')
+    await click('mobilePlan')
+    await page.locator('.preview [data-act=mobileAgain]').waitFor()
+    assert.deepEqual(await page.evaluate(()=>state.preview.roots),['Pictures/假期'])
+    const firstPlan=await page.evaluate(()=>state.preview.id)
+    await click('mobileAgain')
+    await page.waitForFunction(id=>!state.busy&&state.preview?.mobile&&state.preview.id!==id,firstPlan)
+    assert.equal(await page.evaluate(()=>state.preview.new),1)
     await page.locator('[data-nav=tools]').click()
     await click('rescuePanel')
     await click('resCheck')
@@ -332,7 +363,7 @@ async function check() {
     await page.locator('#page .empty').waitFor()
     await layout('empty gallery')
     assert.deepEqual(errors,[])
-    console.log('Edge UI passed: 8 views, 6 widths, album zoom, selection, export, dialogs and simulated backup.')
+    console.log('Edge UI passed: 9 views, 6 widths, album zoom, selection, export, dialogs and simulated backup.')
   } finally {
     await browser.close()
   }

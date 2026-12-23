@@ -122,13 +122,13 @@ def library(controller):
 
 def checked_page(value):
     if not isinstance(value,dict) or value.get('view') not in (
-            'home','phone','history','gallery','tools','settings','search','stats'):
+            'home','phone','history','gallery','mobile','tools','settings','search','stats'):
         raise ValueError('无效页面。')
     result={'view':value['view']}
-    for key in ('photoQ','photoMonth','photoFilter','photoOrder','collectionId'):
+    for key in ('photoQ','photoMonth','photoFilter','photoOrder','collectionId','mobileScope'):
         text=value.get(key,'')
         if isinstance(text,str):
-            result[key]=text[:240]
+            result[key]=text[:2048] if key=='mobileScope' else text[:240]
     for key in ('photoStart','top','gridTop'):
         pos=value.get(key)
         if type(pos)==int and 0<=pos<=100000000:

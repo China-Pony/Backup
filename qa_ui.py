@@ -53,6 +53,7 @@ def main():
         Image.new('RGB',(80,60),'#23699b').save(tile,'JPEG')
         phone.files.update({f'Pictures/分页/{i:02}.jpg':tile.getvalue() for i in range(31)})
         ctrl = phone.install(stack)
+        stack.enter_context(patch('mobile_index.favorites',return_value={'dcim/camera/a.jpg'}))
         ctrl.state.update(roots=['DCIM', 'Pictures'])
         stack.enter_context(patch.object(health, 'measure', return_value={
             'risk': False, 'smart': True, 'checked': '模拟数据', 'model': '测试磁盘',

@@ -108,6 +108,7 @@ let query = '',
 const title = {
   home: '备份概览',
   phone: '手机管理',
+  mobile: '手机相册',
   gallery: '照片浏览',
   stats: '统计中心',
   history: '备份记录',
@@ -167,7 +168,7 @@ function showDialog(heading, body) {
 }
 const close = () => $('dialog').close()
 const introductions={
-  settings:'管理外观、窗口和备份偏好。',home:'',phone:'管理 USB 连接，查看手机电量和存储空间。',gallery:'离线浏览当前备份中的照片和视频，预览不会修改原图。',stats:'查看相册占用、备份覆盖率和待备份文件。',history:'查看备份批次、历史版本和回收区。',search:'搜索当前原图和旧版归档，恢复时另存副本。',tools:'检查数据安全、管理副本或调整传输设置。'
+  mobile:'查看手机相册和本地副本，按相册选择同步范围。',settings:'管理外观、窗口和备份偏好。',home:'',phone:'管理 USB 连接，查看手机电量和存储空间。',gallery:'离线浏览当前备份中的照片和视频，预览不会修改原图。',stats:'查看相册占用、备份覆盖率和待备份文件。',history:'查看备份批次、历史版本和回收区。',search:'搜索当前原图和旧版归档，恢复时另存副本。',tools:'检查数据安全、管理副本或调整传输设置。'
 }
 function openMenu(open) {
   $('aside').classList.toggle('expanded',open)
@@ -191,11 +192,14 @@ function updatePower(s) {
 function go(next) {
   openMenu(false)
   restorePage=null
+  if(next!=='gallery') mobileScope=''
   view = next
   revision = ''
   paint()
   window.scrollTo(0, 0)
   storePage()
+  if(next==='mobile'&&!state.busy&&(!album?.mobile||state.album!==album.id||state.preview?.mobile))
+    start('mobile').catch(e=>toast(e.message))
   if (next==='gallery' && !state.album && !state.busy) start('album',{videos:true}).catch(e=>toast(e.message))
   if (next==='stats' && !state.stats && !state.busy) start('stats').catch(e=>toast(e.message))
 }
@@ -204,6 +208,7 @@ async function update(op = 'state', data = {}) {
   const next = await call(op, data)
   if (stamp !== serial) return
   if (state && state.locationId !== next.locationId) {
+    mobileScope=''
     results = null
     historyPage = offset = 0
     revision = ''
@@ -233,7 +238,7 @@ async function update(op = 'state', data = {}) {
     checkedRelease=true
     checkRelease(false).catch(()=>{})
   }
-  if (view==='gallery' && state.album && (state.album!==album?.id||state.collectionVersion!==album?.collectionVersion) && !state.busy) {
+  if (['gallery','mobile'].includes(view) && state.album && (state.album!==album?.id||state.collectionVersion!==album?.collectionVersion) && !state.busy) {
     const report=await call('report',{kind:'album',id:state.album})
     if (stamp!==serial) return
     if(album?.id===report.id&&album.collectionVersion!==report.collectionVersion){
@@ -241,6 +246,7 @@ async function update(op = 'state', data = {}) {
       if($('#largePhoto')) close()
       if($('#collectionEdit,#collectionExport')||($('#pcPicker')&&comparing==='collection')) close()
     }
+    if(report.id!==album?.id)resetMobile()
     album=report
     if(!currentCollection()) collectionId=''
     if(!addingTo()) addingId=''
@@ -295,6 +301,7 @@ async function action(op, data = {}) {
   }
 }
 function start(kind, extra = {}) {
+  if(kind==='album'&&view==='gallery'&&mobileScope)kind='mobile'
   return action('start', { kind, ...extra })
 }
 function plannedTime(p) {
@@ -361,7 +368,7 @@ function paint() {
   renderStorage(disk)
   const messageKey=JSON.stringify([j?.kind,j?.message,j?.status])
   if (s.busy) hiddenMessage=''
-  const report = j?.message && !s.busy && hiddenMessage!==messageKey && (j.status!=='success' || !['stats','album','versions'].includes(j.kind))
+  const report = j?.message && !s.busy && hiddenMessage!==messageKey && (j.status!=='success' || !['stats','album','mobile','versions'].includes(j.kind))
   const notices =
     (s.recoveryHold?`<div class="alert warning"><span class="grow">后台已恢复，未重做上次操作。自动计划已暂停。若备份中断，请重新扫描并确认续传。</span>${button('reviewRecovery','核对计划','secondary','',disabled())}</div>`:'')+
     (s.logError?'<p class="alert error">'+esc(s.logError)+'</p>':'') +
@@ -403,7 +410,7 @@ function paint() {
     s.connection,
     s.phone,
     s.locationId,s.wireless,s.language,s.updates,s.theme,s.welcome,s.standalone,s.tray,s.trayStatus,s.windowMode,s.recoveryHold,s.patrol,s.rules,
-    s.album,s.alerts,s.limit,s.stats,s.space,s.autoNote,s.interval,s.chargingOnly,s.batteryMin,s.remind,s.activity,
+    s.mobileWarning,s.album,s.alerts,s.limit,s.stats,s.space,s.autoNote,s.interval,s.chargingOnly,s.batteryMin,s.remind,s.activity,
     s.audit, s.omissions, s.duplicates, s.automatic, s.health?.checked, s.transfer, s.versions,
     s.storage?.exists,
     s.storage?.current,
@@ -429,8 +436,10 @@ function paint() {
   const focused = $('#page').contains(active) && active.id && active.id!=='page' ? active.id : ''
   const val = $('#query')?.value
   const expanded = $('.preview details')?.open && $('.preview')?.dataset.preview===s.preview?.id
-  $('#page').innerHTML = { home, phone, history: historyView, search: searchView, tools, settings:settingsPage, stats:statsPage, gallery:galleryPage }[view]()
+  $('#page').innerHTML = { home, phone, history: historyView, search: searchView, tools, settings:settingsPage, stats:statsPage, gallery:galleryPage, mobile:mobilePage }[view]()
   if (view==='gallery') drawPhotos()
+  if (view==='mobile') drawMobile()
+  else coverObserver?.disconnect()
   if (keepPower && $('#shutdown')) $('#shutdown').checked=true
   if (expanded && $('.preview details')) $('.preview details').open=true
   if (val!=null && $('#query')) $('#query').value=val
@@ -484,6 +493,7 @@ function preview() {
   const heading = partial ? '断点续传预览' : mirror ? '镜像备份预览' : initial ? '首次备份预览' : '增量备份预览'
   const startLabel = p.confirm ? '核对镜像变更' : partial ? '继续备份' : mirror ? '开始镜像备份' : initial ? '开始首次备份' : '开始增量备份'
   return `<section class="panel preview" data-preview="${esc(p.id)}"><div class="headline"><h2>${heading}</h2><span class="pill">${p.actions ? '等待确认' : '已是最新'}</span></div>
+ ${p.mobile?'<div class="alert"><div><b>仅同步所选相册 · '+(mirror?'镜像':'只增不删')+'</b><p>'+p.roots.map(esc).join('、')+'</p><small>包含子目录及配套文件。其他目录和常规备份设置保持不变。</small></div></div>':''}
  <div class="metrics">${[
    [partial ? '预计还需传输' : 'USB 待传数据', size(p.usbBytes - (partial?.credit || 0))],
    ['新增文件', num(p.new)],
@@ -513,7 +523,7 @@ function preview() {
  ${p.longPaths ? `<p class="alert warning space">${num(p.longPaths)} 项的临时或最终路径较长，助手会使用 Windows 扩展路径。为方便在其他软件中打开，建议使用较短的备份根目录。</p>` : ''}
  ${p.warning ? `<div class="alert error space">${esc(p.warning)}</div>` : ''}
  ${p.actions && !state.busy?`<label class="pick"><input type="checkbox" id="shutdown" data-preview="${esc(p.id)}">仅本次备份成功后倒计时 120 秒关机</label><div class="sub">请保持页面打开。当前接收速度${state.limit?'上限 '+state.limit+' MB/s':'不限'}。${button('prefs','传输与通知','link')}</div>`:''}
- <div class="actions space">${button('backup', startLabel, 'primary', 'archive', p.warning || !p.actions || state.busy ? 'disabled' : '')}${button('scan', '重新扫描', 'secondary', 'refresh', disabled())}</div></section>`
+ <div class="actions space">${button('backup', startLabel, 'primary', 'archive', p.warning || !p.actions || state.busy ? 'disabled' : '')}${button(p.mobile?'mobileAgain':'scan', '重新扫描', 'secondary', 'refresh', disabled())}${p.mobile?button('mobile','返回手机相册','link'):''}</div></section>`
 }
 function setting(act, sym, color, title, hint) {
   return `<button class="setting" data-act="${act}" ${disabled()}>${box(sym, color)}<div class="grow"><h3>${title}</h3><p>${esc(hint)}</p></div>${icon('more')}</button>`
@@ -522,6 +532,7 @@ function home() {
   const s=state
   const top=s.preview && !s.busy ? preview() : s.busy && s.job?.kind!=='refresh' ? '' : hero()
   const welcome=s.welcome?`<div class="alert">${icon('info')}<div class="grow">第一次备份？从连接手机到核对清单，只需三步。</div>${button('wizard','开始引导','secondary')}${button('finishWizard','跳过','link')}</div>`:''
+  if(s.preview?.mobile&&!s.busy)return top+'<section class="panel between"><p>本次仅处理已选相册。如需改为常规备份，请重新扫描全部目录。</p>'+button('scan','扫描全部目录','secondary','refresh')+'</section>'
   return welcome + top + `<section class="panel route">
     <div class="headline"><h2>备份设置</h2>${button('original','原图备份','pill','info')}</div>
     <div class="route-grid">
@@ -644,7 +655,9 @@ function galleryPage() {
     ${button('open','打开目录','link','folder',state.storage?.exists?'':'disabled')}</div></div>`
   if (state.busy || !state.album || state.album!==album?.id)
     return head+`<p>${state.busy?'任务结束后可浏览。':'刷新后浏览当前备份中的照片。'}</p></section>`
-  const shelf=collectionShelf()
+  const group=activeMobile()
+  if(mobileScope&&!group)return head+empty('这个相册已变化','请返回手机相册重新选择。')+button('mobile','返回手机相册')+'</section>'
+  const shelf=group?'<div class="between shelf"><h3>'+esc(group.label)+' · '+num(group.rows.length)+' 项</h3><div class="actions">'+button('newCollection','新建相册','secondary','folder')+button('mobile','返回手机相册','link')+'</div></div>':collectionShelf()
   if (!album.items.length) return head+shelf+empty('还没有已备份的照片','选择含目录式备份的文件夹，或先完成一次备份。')+'</section>'
   const counts=new Map()
   for(const i of collectionRows()){
@@ -662,7 +675,7 @@ function galleryPage() {
   if(!filters.some(([id])=>id===photoFilter)) photoFilter=''
   const videoCount=album.kinds.filter(t=>t==='视频').length
   if (!months.includes(photoMonth)) photoMonth=''
-  return head+`<p class="sub">${num(album.items.length-videoCount)} 张照片 · ${num(videoCount)} 个视频 · ${num(album.items.filter(r=>r[3]).length)} 张有拍摄时间，其余按修改时间显示。复用 ${num(album.reused||0)} 项索引。首次读取拍摄时间可能较久。</p>
+  return head+`<p class="sub">整个备份库 · ${num(album.items.length-videoCount)} 张照片 · ${num(videoCount)} 个视频 · ${num(album.items.filter(r=>r[3]).length)} 张有拍摄时间，其余按修改时间显示。复用 ${num(album.reused||0)} 项索引。首次读取拍摄时间可能较久。</p>
     ${!album.decoder?'<p class="alert error">当前 Python 缺少 Pillow，无法生成预览。</p>':''}
     ${album.analyzed?`<div class="alert">找到 ${num(album.groups.length)} 组相似照片，跳过 ${num(album.skipped)} 张无法解析的照片。分组仅供人工比对。${button('showSimilar','查看分组','link')}</div>`:''}
     ${shelf}${studioBar()}${aiSummary()}
@@ -1392,6 +1405,7 @@ async function handle(act, i) {
     go(act)
     return
   }
+  if(act.startsWith('mobile'))return mobileAction(act,i)
   if(act.startsWith('ai'))return aiHandle(act,i)
   switch (act) {
     case 'retryLink':return wakePage()
@@ -1717,7 +1731,7 @@ async function handle(act, i) {
     case 'stop':
       return action('stop')
     case 'freshScan':
-      return start('scan', { fresh: true })
+      return start('scan', { fresh: true, ...(state.preview?.mobile?{mobile:state.preview.mobile}:{}) })
     case 'scan':
       go('home')
       return start('scan')

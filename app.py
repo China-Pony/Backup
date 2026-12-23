@@ -18,6 +18,7 @@ HERE = Path(__file__).resolve().parent
 ASSETS = {'/': ('index.html','text/html'), '/app.js': ('app.js','text/javascript'),
           '/style.css': ('style.css','text/css'), '/media.svg': ('media.svg','image/svg+xml'),
           '/session.js': ('session.js','text/javascript'),
+          '/mobile.js': ('mobile.js','text/javascript'),
           '/previews.js': ('previews.js','text/javascript'),
           '/vision.js': ('vision.js','text/javascript'),
           '/studio.js': ('studio.js','text/javascript'),
