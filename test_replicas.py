@@ -8,7 +8,7 @@ from test_releases import ReleaseFixture
 
 class ReplicaTests(ReleaseFixture):
     def setUp(self):
-        super().setUp()
+        ReleaseFixture.setUp(self)
         self.apply()
         self.dest=b.ROOT.parent/'second'
         self.key=self.c.api(dict(op='replica',action='register',path=str(self.dest)))['rows'][1]['id']

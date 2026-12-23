@@ -15,6 +15,7 @@ platform-tools/
 .folder-transaction.json
 .migration.json
 .replica-*.json
+.replica-albums/
 当前备份/
 回收区/
 pack-*/

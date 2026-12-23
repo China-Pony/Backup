@@ -74,6 +74,9 @@ def selected(c,keys):
 
 def panel(c,data):
     op=data.get('action')
+    if op in ('albumPreview','albumUndo','albumCommit'):
+        import album_sync
+        return album_sync.manual(c,data)
     if op=='register':
         register(c,data['path'])
     if op=='forget':

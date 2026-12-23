@@ -68,8 +68,9 @@ def database(path, write=False):
         raise ValueError('无法读写我的相册索引，请检查 .local/albums.sqlite3 和可用空间。') from exc
 
 
-def scope(volume, device):
-    relative = str(b.ROOT.relative_to(b.ROOT.anchor)).casefold()
+def scope(volume, device,root=None):
+    root=root or b.ROOT
+    relative = str(root.relative_to(root.anchor)).casefold()
     return hashlib.sha256(f'{volume}\0{relative}\0{device}'.encode()).hexdigest()
 
 
