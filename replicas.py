@@ -1,7 +1,6 @@
 """Explicit replica membership, per-peer receipts and immutable preview tokens."""
 from pathlib import Path
 import secrets
-import time
 import backup as b
 import destinations as ds
 import folder_store as fs
@@ -85,11 +84,16 @@ def panel(c,data):
         put(path,members)
     ds.check(b.ROOT,c.volume)
     source=fs.load()
+    import redundancy
     rows=[]
     for key,m in book(c)[1].items():
         if m['identity']['device']!=source['device']:
             continue
         row=dict(id=key,path=m['path'],source=Path(m['path'])==b.ROOT,online=False)
+        try:
+            row['checked']=redundancy.previous(c,m).get('checked','')
+        except (ValueError,OSError):
+            row['checked']='记录不可读'
         try:
             root=path_of(m)
             s=fs.load(root)
@@ -98,12 +102,15 @@ def panel(c,data):
         except (OSError,ValueError,KeyError):
             pass
         rows.append(row)
-    return dict(rows=rows,report=getattr(c,'replica_report',None),source=str(b.ROOT),
-                history=source.get('events',[])[-30:][::-1])
+    return dict(rows=rows,inspection=redundancy.config(c)[1].get(source['device'],{}),safety=getattr(c,'coverage',None),report=getattr(c,'replica_report',None),source=str(b.ROOT),
+                history=[{k:e.get(k) for k in ('date','kind','added','changed')} for e in source.get('events',[])[-30:][::-1]])
 
 
 def run(c,data):
     mode=data['mode']
+    if mode=='inspect':
+        import redundancy
+        return redundancy.inspect(c,data)
     if mode in ('mesh','distribute'):
         import mesh
         return mesh.preview(c,data) if mode=='mesh' else mesh.apply(c,data)
@@ -119,6 +126,7 @@ def run(c,data):
                               items=[r[:3] for r in plan['items'] if r[0]!='跳过'])
         return '比较完成，打开多盘同步中心核对变化。'
     if mode=='apply':
+        b.check(getattr(c,'replica_plan',None),'请重新预览。')
         saved,plan=c.replica_plan
         b.check(saved==keys and data.get('token')==plan['id'],'请重新预览。')
         c.replica_plan=None

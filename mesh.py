@@ -15,8 +15,10 @@ import resume
 
 
 def group(c,keys):
-    others=rp.selected(c,keys)
+    others=rp.selected(c,keys) if keys else []
+    ds.check(b.ROOT,c.volume)
     main=rp.book(c)[1][fs.read(fs.safe(rp.IDENTITY))['id']]
+    b.check(rp.path_of(main)==b.ROOT and main['identity']['device']==fs.load()['device'],'来源身份变化。')
     return [main,*others]
 
 
@@ -39,6 +41,11 @@ def preview(c,data):
     group_rows=group(c,keys)
     shared=data.get('union') is True
     states=[valid(m) for m in group_rows]
+    if data.get('deep') and not shared:
+        for n,info in states[0]['files'].items():
+            b.notify('checkpoint')
+            b.check(fs.file_hash(fs.live(n))==info[2],'来源摘要不符：'+n)
+    b.check(len(group_rows)>1,'请选择至少一个目标。')
     roots=[rp.path_of(m) for m in group_rows]
     names={}
     dirs=set()
@@ -127,7 +134,23 @@ def preview(c,data):
 def install(m,s,entries,dirs,label,tag):
     root=rp.path_of(m)
     b.check(fs.load(root)['revision']==s['revision'],'备份已变化，请重新预览。')
-    fs.pin_index(root,s)
+    previous=fs.pin_index(root,s,'.undo')
+    moves=[]
+    hashes={}
+    for name,info,fp,part in entries:
+        dst=fs.safe(fs.LIVE+'/'+name,root)
+        b.check(mg.fingerprint(dst)==fp,'目标文件已改变：'+name)
+        if part:
+            b.check(fs.file_hash(part)==info[2],'写入后校验失败：'+name)
+            if fp:
+                hashes[name]=fs.file_hash(dst)
+            moves.append([name,fp[:2] if fp else None,fs.fingerprint(part)])
+    # Use the existing restore-on-open protocol. Only index replacement commits.
+    journal=fs.safe(fs.JOURNAL,root)
+    b.check(not journal.exists(),'请先打开目标库恢复上次事务。')
+    log=dict(before=s['revision'],tag=tag,moves=moves,previous=previous,priorHashes=hashes,created=[])
+    rp.path_of(m)
+    rp.put(journal,log)
     added=changed=0
     paths=[]
     now=datetime.now().astimezone().isoformat(timespec='seconds')
@@ -142,10 +165,9 @@ def install(m,s,entries,dirs,label,tag):
         dst=fs.safe(fs.LIVE+'/'+name,root)
         b.check(mg.fingerprint(dst)==fp,'目标文件已改变：'+name)
         if part:
-            b.check(fs.file_hash(part)==info[2],'写入后校验失败：'+name)
             old=None
             if fp:
-                digest=fs.file_hash(dst)
+                digest=hashes[name]
                 b.check(mg.fingerprint(dst)==fp,'旧版已改变。')
                 old=fs.safe(fs.BIN+'/'+tag+'/'+name,root)
                 fs.move(dst,old)
@@ -172,6 +194,10 @@ def install(m,s,entries,dirs,label,tag):
                                         removed=0,moved=0,folders=len(made),paths=paths))
     rp.path_of(m)
     rp.put(fs.safe(fs.INDEX,root),s)
+    b.check(fs.read(journal)==log,'事务记录已变化。')
+    journal.unlink()
+    if previous:
+        fs.safe(fs.HISTORY+'/'+previous+'.undo',root).unlink(missing_ok=True)
     fs.snapshot_index(root)
 
 
@@ -222,9 +248,10 @@ def deliver(m,s,jobs,dirs,members):
 
 
 def apply(c,data):
+    b.check(getattr(c,'mesh_plan',None),'请重新预览。')
     token,keys,members,revs,targets,dirs,conflicts=c.mesh_plan
     b.check(not conflicts and token==data.get('token') and keys==data['keys'] and group(c,keys)==members,'请重新核对多盘预览。')
-    c.mesh_plan=c.replica_report=None
+    c.coverage=c.mesh_plan=c.replica_report=None
     with ExitStack() as stack:
         stack.enter_context(resume.stay_awake())
         for m in members:

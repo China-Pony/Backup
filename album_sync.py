@@ -150,6 +150,7 @@ def manual(c,data):
                     b.check(read(db,scope)==result,'相册回读失败。')
                     db.execute('INSERT INTO transfers VALUES(?,?,?,?,?,?)',(src_scope,scope,time.time_ns(),
                                json.dumps(dst),json.dumps(result),json.dumps({} if undo else src)))
+                rp.path_of(m)
                 folder=fs.safe('.replica-albums',root)
                 studio.save(c.album_db,dict(_scope=scope),db,studio.read(db,scope),folder)
         if apply:

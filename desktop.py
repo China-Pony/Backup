@@ -319,7 +319,7 @@ class Controller:
         self.update(automatic=bool(automatic),autoNote='',album=None,stats=None,space=None,audit=None, omissions=None, duplicates=None, health=None,
                     transfer=None, versions=None)
         # No worker may own the process-wide transfer target during the switch.
-        self.replica_report=self.replica_plan=None
+        self.album_transfer=self.mesh_plan=self.coverage=self.replica_report=self.replica_plan=None
         b.ROOT, self.volume = root, identity
         self.records = records
         self.preview = self.profile = self.timer = self.restored = None
@@ -654,6 +654,8 @@ class Controller:
             b.check(not self.exiting and not self.busy, '请等待当前任务结束。')
             self.check_location(params)
             b.check(not self.power.pending,'请先取消关机倒计时。')
+            if kind in ('backup','auto','applyRescue','repair','migrate','relayRetry') or kind=='replica' and params.get('mode') in ('preview','mesh','inspect'):
+                self.mesh_plan=self.coverage=self.replica_report=self.replica_plan=None
             if kind=='replica' and params.get('mode')=='distribute':
                 self.reports.clear()
                 self.preview=self.album_plan=None

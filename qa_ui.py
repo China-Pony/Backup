@@ -77,6 +77,9 @@ def main():
             target=phone.root/'album-export'
             subprocess.run(['node', str(here/'qa_ui.cjs')], check=True, timeout=120,
                            env=dict(os.environ, TEST_URL=server.url, UI_SCREENSHOTS=str(output), TEST_EXPORT=str(target)))
+            second=phone.root/'second-disk'
+            assert (second/'当前备份/Pictures/假期/旅行照片.jpg').read_bytes()==b'x'*300000
+            assert len(list((second/'.replica-albums').glob('*.catalog.gz')))==1
             for name in ('DCIM/Camera/a.jpg','DCIM/Camera/b.jpg','DCIM/Camera/test.webm'):
                 assert (target/'假日影集'/name).read_bytes()==phone.files[name]
         finally:

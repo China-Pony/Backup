@@ -31,6 +31,32 @@ async function relayPanel(act,i){
     <p class="sub">暂存不足时需接回来源。每个目标校验成功后才清理暂存。取消全部勾选可恢复单盘备份。</p>
     ${button('replicaConfigure','仅本次使用','primary','',`id="fanSave" data-preview="${esc(state.preview.id)}"`)}`)
 }
+let safetyRows=[],safetyFilter='all',safetyPage=0
+function safetyControls(d){
+  const cfg=d.inspection||{}
+  const options=(all,value,suffix)=>all.map(n=>`<option value="${n}" ${n===value?'selected':''}>${n}${suffix}</option>`).join('')
+  return `<h3>数据安全中心</h3>
+  <p class="sub">当前库与上方勾选的副本参与。轮换回读最久未核验的原图，单独记录各盘进度。暂存与离线盘不计入。</p>
+  <div class="actions"><label>期望副本 <select id="safeCount">${options([2,3,4,5],cfg.copies||2,' 份')}</select></label>
+   <label>本次巡检 <select id="safePercent">${options([5,10,25,100],cfg.percent||5,'%')}</select></label>
+   ${button('replicaInspect','开始巡检')}${d.safety?button('replicaReport','冗余报告','primary'):''}</div>`
+}
+function drawSafety(){
+  const r=replicaData.safety
+  const filters={all:'全部',single:'仅一份通过',unique:'仅一库拥有',failed:'存在异常',none:'无已核实副本',plan:'补齐与修复'}
+  safetyRows=safetyFilter==='plan'?r.items:r.rows.filter(x=>safetyFilter==='all'||safetyFilter==='single'&&x.count===1||safetyFilter==='unique'&&x.unique||safetyFilter==='failed'&&x.bad||safetyFilter==='none'&&!x.count)
+  const offset=safetyPage*50
+  showDialog('冗余报告',`<h3>达到 ${r.copies} 份 · ${num(r.protected)} / ${num(r.rows.length)} 项　${r.rows.length?(100*r.protected/r.rows.length).toFixed(1)+'%':'—'}</h3>
+   <p>异常或缺失 ${r.failed} 项 · 仅一份通过 ${r.totals[1]} 项 · 无已核实副本 ${r.totals[0]} 项</p>
+   ${r.separate?'':'<p class="alert warning">有副本位于同盘或物理盘身份无法确认，未重复计数。</p>'}
+   ${r.disks.map(x=>`<p class="sub">${esc(x.path)} · ${esc(x.checked)} · 本轮回读 ${num(x.batch)} / ${num(x.total)}</p>`).join('')}
+   <p class="sub">结果是巡检时的快照，含文件属性未变化的历史校验记录。不能作为删除手机原件的依据。</p>
+   <div class="actions">${Object.values(filters).map((n,i)=>button('replicaFilter',n,Object.keys(filters)[i]===safetyFilter?'primary':'secondary','',`data-i="${i}"`)).join('')}</div>
+   <div class="actions">${button('replicaBack','上一页','secondary','',offset?'':'disabled')} 共 ${num(safetyRows.length)} 项 · 第 ${safetyPage+1} 页 ${button('replicaNext','下一页','secondary','',offset+50<safetyRows.length?'':'disabled')}</div>
+   ${safetyFilter==='plan'&&r.items.length?`<p>将写入 ${size(r.size)}，替换前保留异常文件。确认将处理所有页。</p>${button('replicaRestore','确认补齐和修复 '+num(r.items.length)+' 项','primary')}`:''}
+   ${safetyRows.slice(offset,offset+50).map(x=>Array.isArray(x)?`<p>${esc(x[0])} · ${esc(x[1])} · ${size(x[2])}</p>`:`<p><strong>${esc(x.path)}</strong> · ${x.count} 份 · ${esc(x.sha)}<br><small>${esc(x.locations)}</small></p>`).join('')}`)
+}
+
 let replicaData
 const checkedDrives=()=>Array.from(document.querySelectorAll('[name=replica]:checked'),e=>e.value)
 function replicaSummary(r){
@@ -43,6 +69,24 @@ function replicaSummary(r){
    ${!r.warning?button('replicaApply','确认增量同步','primary'):''}</section>`
 }
 async function replicaAction(act,i){
+  if(act==='replicaInspect'){
+    const keys=checkedDrives(),copies=Number($('#safeCount').value),percent=Number($('#safePercent').value)
+    if(!replicaData.rows.some(m=>m.source))throw Error('请先登记副本。')
+    close()
+    return start('replica',{mode:'inspect',keys,copies,percent})
+  }
+  if(act==='replicaRestore'){
+    const r=replicaData.safety
+    close()
+    return start('replica',{mode:'distribute',keys:r.keys,token:r.id})
+  }
+  if(['replicaFilter','replicaReport','replicaNext','replicaBack'].includes(act)){
+    if(act==='replicaFilter'||act==='replicaReport'){
+      safetyFilter=act==='replicaReport'?'all':['all','single','unique','failed','none','plan'][i]
+      safetyPage=0
+    }else safetyPage+=act==='replicaNext'?1:-1
+    return drawSafety()
+  }
   if(['replicaFan','replicaConfigure','replicaQueue','replicaRetry'].includes(act))return relayPanel(act,i)
   if(act.startsWith('replicaAlbum'))return manualAlbums(act)
   let data={}
@@ -61,12 +105,13 @@ async function replicaAction(act,i){
   const d=replicaData=await call('replica',data)
   showDialog('多盘同步中心',`<p class="sub">同一手机的副本组成一组。当前来源 · ${esc(d.source)}</p>
     ${replicaSummary(d.report)}
-    ${d.rows.map((m,j)=>`<div class="entry"><label class="grow pick"><input type="checkbox" name="replica" value="${esc(m.id)}" ${m.source||!m.online?'disabled':''}><span>${esc(m.path)}<br><small>${m.source?'当前来源 · ':''}${m.online?num(m.count)+' 项 · '+esc(m.version||'空副本')+(m.pending?' · 待续传':''):'离线或身份不符'}</small></span></label>${m.source?'':button('replicaForget','取消登记','link','',`data-i="${j}"`)}</div>`).join('')}
+    ${d.rows.map((m,j)=>`<div class="entry"><label class="grow pick"><input type="checkbox" name="replica" value="${esc(m.id)}" ${m.source||!m.online?'disabled':''}><span>${esc(m.path)}<br><small>${m.source?'当前来源 · ':''}${m.online?num(m.count)+' 项 · '+esc(m.version||'空副本')+(m.pending?' · 待续传':''):'离线或身份不符'}${m.checked?' · 最近巡检 '+esc(m.checked):''}</small></span></label>${m.source?'':button('replicaForget','取消登记','link','',`data-i="${j}"`)}</div>`).join('')}
     <div class="searchbar"><input id="replicaPath" placeholder="目标备份根目录的完整路径"><button class="secondary" data-act="replicaRegister">登记副本</button></div>
     <p class="sub">增量同步只处理当前原图和目录。回收区及旧版归档请使用完整迁移。首次核对已有内容，以后复用记录。完成后重新打开本页查看预览。</p>
     <label class="pick"><input type="checkbox" id="replicaDeep">本次重新校验来源和目标原图</label>
     <div class="actions">${button('replicaPreview','预览增量分发','primary')}${button('replicaUnion','预览双向或多盘合并')}</div>
     <p class="sub">分发从当前库写入勾选的目标。合并还会将各盘独有原图补回当前库。同路径内容分叉时停止合并。</p>
+    ${safetyControls(d)}
     <h3>相册整理 · 仅手动执行</h3>
     <p class="sub">勾选上方目标，单独同步自建相册、成员、评分、标签、收藏、备注和动态规则。确认后会在各盘写入含明文路径的整理快照。</p>
     <select id="syncPolicy" aria-label="整理同步策略"><option value="merge">智能合并 · 冲突保留目标</option><option value="add">仅添加</option><option value="source">来源覆盖 · 包括整理删除</option></select>

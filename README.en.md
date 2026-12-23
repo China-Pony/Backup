@@ -17,6 +17,12 @@ Connect one device at a time. Backup checks shared storage and available ADB com
 
 Choose a dedicated folder for each device. Loading a profile on reconnect is opt-in and can restore an authorized append-only schedule. You can disable a saved schedule while the phone is offline. Check for missed media to include files directly in the internal storage root without selecting its subfolders.
 
+## Multiple drives
+
+Register backups of the same phone in **备份工具 → 多盘同步中心**. Preview changes before distributing current originals or merging independent additions. Existing recycle bins and legacy archives still use full migration. A manual append backup can send each committed batch to other drives in parallel. Optional staging supports Windows account protection. Pending batches stay in the queue until verified.
+
+Album edits require separate manual selection, preview and confirmation. Catalogue snapshots contain unencrypted paths. Use the safety report to inspect redundancy and preview repairs. Partial scans reuse earlier checks. Periodically run a full read-back.
+
 ## Background operation
 
 Backup uses a WebView2 window when available and falls back to your browser. Pausing the page no longer expires the local service. After a worker crash, review schedules before resuming them in the recovered session. Scan again to resume interrupted transfers. Preserve the `window`, `_internal` and `.local` folders. Gallery filters and the last view are stored locally in plain text in `.local/window.json`.

@@ -650,7 +650,7 @@ function libraryTools() {
   return `<section class="panel"><h2>副本与历史版本</h2>
   ${toolRow('shield','加密副本','使用独立密码增量加密当前备份，核验或恢复到新目录。',button('vaultPanel','管理加密副本','secondary','',disabled()))}
   ${toolRow('drive','灾难恢复中心','重建索引、从另一块硬盘修复，或按时间点批量另存。',button('rescuePanel','打开','secondary','',disabled()))}
-  ${toolRow('drive','多硬盘备份与迁移','比较差异，复制到第二个位置。校验通过后可切换，源文件完整保留。',
+  ${toolRow('drive','完整迁移与换盘','全量校验，含回收区与归档。日常增量请用备份工具中的多盘同步中心。',
     `<div class="actions">${state.transfer?button('transferReport','查看差异','link','',disabled()):''}${button('compare','选择目标','secondary','',disabled())}</div>`)}
   ${toolRow('clock','历史版本与回收区','按时间和路径浏览多个版本、查看变更记录，或批量另存。',`<div class="actions">${button('versions','历史版本','secondary','',disabled())}${button('bin','回收区','link','',disabled())}</div>`)}
   </section>`

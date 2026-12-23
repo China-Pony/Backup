@@ -72,7 +72,7 @@ class MeshTests(replica.ReleaseFixture):
         self.assertEqual((self.dest/fs.LIVE/self.camera).read_bytes(),b'edits')
 
     def test_preview_invalidated(self):
-        self.plan()
+        token=self.plan()['id']
         self.phone.files[self.camera]=b'changed'
         self.apply()
-        self.sync('error')
+        self.job('replica','error',mode='distribute',keys=self.keys,token=token)
