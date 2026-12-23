@@ -75,6 +75,15 @@ class RestoreTests(fixtures.ReleaseFixture):
         self.find()
         self.assertEqual(self.items[0]['status'],'trash')
 
+    def test_xiaomi_global_trash_and_visible_duplicate(self):
+        data=self.known[self.camera]
+        self.phone.files['DCIM/.globalTrash/.original.jpg']=data
+        self.find()
+        self.assertEqual(self.items[0]['status'],'trash')
+        self.phone.files['Pictures/travel.jpg']=data
+        self.find()
+        self.assertEqual(self.items[0]['status'],'elsewhere')
+
     def test_conflict_never_allowed(self):
         self.phone.files[self.camera.upper()]=b'different'
         self.find()
@@ -278,7 +287,7 @@ class RestoreShellTests(unittest.TestCase):
 
     def shell(self,command,body=b''):
         # Restrict the Android shell script to a temporary test working directory.
-        command='content() { echo "Bundle[{uri=content://media/1}]"; }\n'+command.replace('cd /sdcard ||','cd . ||')
+        command='content() { echo "Bundle[{uri=content://media/1}]"; }\n'+command.replace('cd /sdcard ','cd . ')
         return subprocess.run([str(self.sh),'--noprofile','--norc','-c',command],
             input=body,cwd=self.root,timeout=15,capture_output=True)
 
@@ -296,6 +305,20 @@ class RestoreShellTests(unittest.TestCase):
         self.assertEqual(self.shell(check).stdout.strip(),b'3')
         self.assertNotEqual(self.shell(cmd,b'wrong').returncode,0)
         self.assertEqual(target.read_bytes(),self.body)
+
+    def test_opaque_scan_result_checks_media_row(self):
+        self.assertIn("A''s/",pr.media_filter(self.row))
+        stub="""content() {
+            if [ "$1" = call ]; then echo 'Bundle[{STREAM=Supplier}]'
+            elif [ "$7" = "_data='$(pwd -P)/$media_filter" ]; then echo 'Row: 0 _id=77'; fi
+        }
+        """
+        result=self.shell(stub+pr.receive_command(self.row),self.body)
+        self.assertTrue(result.stdout.strip().endswith(b'1 1 0'),result)
+
+    def test_unconfirmed_scan_retains_warning(self):
+        result=self.shell("content() { echo 'No result found.'; }\n"+pr.receive_command(self.row),self.body)
+        self.assertTrue(result.stdout.strip().endswith(b'1 0 0'),result)
 
     def test_truncated_stream(self):
         result=self.shell(pr.receive_command(self.row),self.body[:60])

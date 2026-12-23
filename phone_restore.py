@@ -222,7 +222,9 @@ def scan(device,volume,settings):
     for r in candidates:
         same=found.get(r['sha'])
         if same:
-            if any(p.startswith(('.trashed-', '.trash/')) or p in ('.trash','trash','recyclebin') for p in same.casefold().split('/')):
+            parts=same.casefold().split('/')
+            if (parts[-1].startswith('.trashed-') or
+                    any(p in ('.trash','trash','recyclebin','.globaltrash') for p in parts[:-1])):
                 r.update(status='trash',reason='疑似仍在手机回收区，请先查看系统最近删除')
             else:
                 r.update(status='elsewhere',reason='其他路径存在相同内容 · '+same)
@@ -365,6 +367,22 @@ def plan(report,ids):
                 required=required,created=time.monotonic())
 
 
+# Some Android versions print a lazy Bundle instead of the scanned URI.
+# Confirm a published, non-trashed row at the exact path, with the correct size.
+MEDIA_CHECK = r"""
+if [ "$indexed" = 0 ] && storage=$(cd /sdcard && pwd -P); then
+    reply=$(content query --uri content://media/external/file --projection _id \
+        --where "_data='$storage/$media_filter" 2>/dev/null)
+    case "$reply" in 'Row: 0 _id='[0-9]*) indexed=1;; esac
+fi
+"""
+
+
+def media_filter(row):
+    name=row['name'].replace("'","''")
+    return f"{name}' AND _size={int(row['size'])} AND is_trashed=0 AND is_pending=0"
+
+
 # Use a unique, private staging directory. Never push to a final filename,
 # unlink a user file or rely on a check-then-rename operation. Validate the
 # shell's noclobber behavior on our own payload before creating the real file.
@@ -405,6 +423,7 @@ indexed=0
 if [ "$hidden" = 0 ] && [ "$media" = 1 ] && command -v content >/dev/null; then
     result=$(content call --uri content://media --method scan_file --arg "$(pwd -P)/$1" 2>/dev/null)
     case "$result" in *content://media/*) indexed=1;; esac
+""" + MEDIA_CHECK + r"""
 fi
 printf 'OK %s %s %s %s\n' "${sum%% *}" "$timed" "$indexed" "$hidden"
 """
@@ -420,7 +439,7 @@ def receive_command(row):
         basic=dt.strftime('%Y%m%d%H%M.%S')
         seconds=str(sec)
     b.check(re.fullmatch('[a-f0-9]{64}',row['sha']),'无效摘要。')
-    values=dict(want=row['sha'],tmp='./.backup-restore-'+secrets.token_hex(16),
+    values=dict(want=row['sha'],tmp='./.backup-restore-'+secrets.token_hex(16),media_filter=media_filter(row),
                 when=when,basic=basic,seconds=seconds,media=str(int(row['kind']!='配套文件')))
     return ('\n'.join(k+'='+shlex.quote(v) for k,v in values.items())+
             '\nset -- '+arguments(row['name'])+'\n'+RECEIVE)
