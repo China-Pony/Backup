@@ -28,6 +28,7 @@ import virtual_albums as albums
 import task_tools
 import maintenance
 import migration
+import replicas
 import versions
 import disaster
 import policies
@@ -317,6 +318,7 @@ class Controller:
         self.update(automatic=bool(automatic),autoNote='',album=None,stats=None,space=None,audit=None, omissions=None, duplicates=None, health=None,
                     transfer=None, versions=None)
         # No worker may own the process-wide transfer target during the switch.
+        self.replica_report=self.replica_plan=None
         b.ROOT, self.volume = root, identity
         self.records = records
         self.preview = self.profile = self.timer = self.restored = None
@@ -645,7 +647,7 @@ class Controller:
     def start(self, params):
         kind = params.get('kind')
         b.check(kind in ('refresh','scan','backup','verify','restore','test','install',
-                         'audit','repair','omissions','duplicates','auto','compare','migrate',
+                         'audit','repair','omissions','duplicates','auto','compare','migrate','replica',
                          'versions','recoverVersions','purge','stats','space','album','mobile','aiRun','aiDownload','exportAlbum','rescue','applyRescue','ruleTest','vaultSave','vaultRestore','vaultCheck'), '无效任务。')
         with self.lock:
             b.check(not self.exiting and not self.busy, '请等待当前任务结束。')
@@ -866,6 +868,8 @@ class Controller:
         return policies.filtered(b.inventory(self.state['roots'],self.state['allFiles']),self.state['rules'])
 
     def execute(self, kind, params):
+        if kind=='replica':
+            return replicas.run(self,params)
         if kind in ('aiRun','aiDownload'):
             b.check(self.vision['enabled'],'请先启用本地分析。')
             report=self.reports.get('album')
@@ -1292,6 +1296,11 @@ class Controller:
 
     def api(self, data):
         op = data.get('op')
+        if op=='replica':
+            with self.lock:
+                self.check_location(data)
+                b.check(not self.busy,'请等待任务结束。')
+                return replicas.panel(self,data)
         if op=='mobileChanges':
             with self.lock:
                 self.check_location(data)

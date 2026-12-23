@@ -28,6 +28,7 @@ jobs:
       - run: node --check web/session.js
       - run: node --check web/mobile.js
       - run: node --check web/devices.js
+      - run: node --check web/replicas.js
       - run: node --check web/vision.js
       - run: node --check web/previews.js
       - run: node --check web/studio.js

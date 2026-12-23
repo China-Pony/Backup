@@ -67,7 +67,7 @@ def root_for(params):
     return path
 
 
-def compare(params):
+def compare(params,fast=False,deep=False):
     source=b.ROOT
     target=root_for(params)
     volume=destinations.check(source)
@@ -80,7 +80,17 @@ def compare(params):
         b.check(not any(target.glob('.resume-*/progress.json')),
                 '目标目录存在未完成的备份断点，请先完成续传或选择新目录。')
     b.check(prior['device'] in (None,state['device']), '目标备份属于另一部手机或源索引缺失。')
-    entries=list(sources(source,state))
+    entries=([(fs.LIVE+'/'+n,v[0],v[2]) for n,v in state['files'].items()] if fast else list(sources(source,state)))
+    cache={}
+    peer=None
+    reused=0
+    if fast:
+        from replicas import IDENTITY,RECEIPT
+        peer=fs.read(fs.safe(IDENTITY,source))['id']
+        receipt=fs.safe(RECEIPT,target)
+        if receipt.exists():
+            cache=fs.read(receipt).get(peer,{})
+        entries=[e for e in entries if e[0].startswith(fs.LIVE+'/')]
     b.check(entries or state['device'],'当前保存位置没有可迁移的备份。')
     b.notify('phase',label='比较两处备份并检查目标文件 SHA-256',size=sum(n for _,n,_ in entries))
     done=0
@@ -92,11 +102,21 @@ def compare(params):
         if not digest:
             digest=fs.file_hash(src)
         action='新增'
+        saved=cache.get(name)
+        trusted=bool(fast and not deep and df and saved==[digest,df] and df[0]==size)
+        if fast and deep:
+            b.check(fs.file_hash(src)==digest,'来源校验失败：'+name)
         if df:
-            if df[0]==size and fs.file_hash(dst)==digest:
+            if trusted:
+                reused+=1
+                action='跳过'
+            elif df[0]==size and fs.file_hash(dst)==digest:
                 action='跳过'
             elif name.startswith(fs.LIVE+'/') and name.split('/',1)[1] in prior['files']:
-                action='替换并保留旧版'
+                if fast and (not saved or saved[0]==digest or fs.file_hash(dst)!=saved[0]):
+                    action='冲突'
+                else:
+                    action='替换并保留旧版'
             elif name.endswith('.tar') and name.startswith(('pack-','photos-')):
                 # Only replace an archive identified by its matching manifest.
                 meta=dst.with_suffix('.json') if name.startswith('photos-') else dst.parent/'manifest.json'
@@ -117,7 +137,7 @@ def compare(params):
     warning='存在未托管或历史文件冲突，请另选目录。' if conflict else ''
     if required+len(items)*4096+100000000>free:
         warning='目标空间不足，请另选目录或释放空间。'
-    return dict(id=secrets.token_hex(12),path=str(target),volume=params['volume'],source=str(source),
+    return dict(fast=fast,peer=peer,reuse=reused,id=secrets.token_hex(12),path=str(target),volume=params['volume'],source=str(source),
                 sourceVolume=volume,revision=state['revision'],previous=prior['revision'],
                 sameVolume=volume==params['volume'],sameDisk=same_disk(source,target),items=items,extra=sorted(missing),
                 size=required,free=free,warning=warning,skipped=len(items)-len(different),
@@ -191,6 +211,8 @@ def execute(plan):
             src,dst=fs.safe(name),fs.safe(name,target)
             b.check(fingerprint(src)==sf and fingerprint(dst)==df,'比较后文件已变化，请重新比较：'+name)
             if action=='跳过':
+                if plan.get('fast'):
+                    continue
                 b.check(fs.file_hash(dst)==digest,'已匹配的目标副本发生变化：'+name)
                 continue
             destinations.check(target,plan['volume'])
@@ -210,6 +232,8 @@ def execute(plan):
                     fs.move(dst,old)
                 try:
                     fs.move(part,dst)
+                    if plan.get("fast"):
+                        plan.setdefault("written",{})[name]=fingerprint(dst)
                 except BaseException:
                     if df and not dst.exists():
                         fs.move(old,dst)
@@ -220,6 +244,8 @@ def execute(plan):
         destinations.check(source,plan['sourceVolume'])
         b.catalog(target)
         if state['device']:
+            if plan.get('fast'):
+                state['versions']=prior.get('versions',{})
             merge(state,prior,target)
             mark()
             state['revision']=tag
@@ -241,3 +267,14 @@ def execute(plan):
                 raise
             fs.snapshot_index(target)
         marker.unlink(missing_ok=True)
+        if plan.get('fast'):
+            from replicas import put,RECEIPT
+            ledger=fs.safe(RECEIPT,target)
+            data=fs.read(ledger) if ledger.exists() else {}
+            entries={}
+            for action,name,size,digest,sf,df in plan['items']:
+                expected=df if action=='跳过' else plan['written'][name]
+                b.check(fingerprint(fs.safe(name,target))==expected,'目标已变化，请重新核对。')
+                entries[name]=[digest,expected]
+            data[plan['peer']]=entries
+            put(ledger,data)

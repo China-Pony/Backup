@@ -27,7 +27,7 @@ async function check() {
     const modals = {
       home:['choose','destination','checks','autoSettings'],
       phone:['wirelessPanel'],
-      tools:['vaultPanel','policyPanel','rescuePanel','tasks','prefs','health','auditPanel','spaceOptions','original','versions']
+      tools:['replicaOpen','vaultPanel','policyPanel','rescuePanel','tasks','prefs','health','auditPanel','spaceOptions','original','versions']
     }
     await page.locator('[data-act=scan]').first().waitFor()
     for (const width of [320,375,768,820,1024,1440]) {

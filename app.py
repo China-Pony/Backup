@@ -19,6 +19,7 @@ ASSETS = {'/': ('index.html','text/html'), '/app.js': ('app.js','text/javascript
           '/style.css': ('style.css','text/css'), '/media.svg': ('media.svg','image/svg+xml'),
           '/session.js': ('session.js','text/javascript'),
           '/mobile.js': ('mobile.js','text/javascript'),
+          '/replicas.js': ('replicas.js','text/javascript'),
           '/devices.js': ('devices.js','text/javascript'),
           '/previews.js': ('previews.js','text/javascript'),
           '/vision.js': ('vision.js','text/javascript'),
