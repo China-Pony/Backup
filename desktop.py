@@ -29,6 +29,7 @@ import task_tools
 import maintenance
 import migration
 import replicas
+import relay
 import versions
 import disaster
 import policies
@@ -647,7 +648,7 @@ class Controller:
     def start(self, params):
         kind = params.get('kind')
         b.check(kind in ('refresh','scan','backup','verify','restore','test','install',
-                         'audit','repair','omissions','duplicates','auto','compare','migrate','replica',
+                         'audit','repair','omissions','duplicates','auto','compare','migrate','replica','relayRetry',
                          'versions','recoverVersions','purge','stats','space','album','mobile','aiRun','aiDownload','exportAlbum','rescue','applyRescue','ruleTest','vaultSave','vaultRestore','vaultCheck'), '无效任务。')
         with self.lock:
             b.check(not self.exiting and not self.busy, '请等待当前任务结束。')
@@ -873,6 +874,8 @@ class Controller:
         return policies.filtered(b.inventory(self.state['roots'],self.state['allFiles']),self.state['rules'])
 
     def execute(self, kind, params):
+        if kind=='relayRetry':
+            return relay.retry(self,params)
         if kind=='replica':
             return replicas.run(self,params)
         if kind in ('aiRun','aiDownload'):
@@ -1119,7 +1122,17 @@ class Controller:
         if kind == 'backup':
             saved_device, rows, volume, plan = self.preview
             b.check(device == saved_device, '连接的手机已改变，请重新扫描。')
-            self.backup_with_reconnect(plan, volume)
+            self.relay=None
+            self.relay_errors=[]
+            if params.get('relay'):
+                self.relay=relay.configure(self,params['relay'],plan)
+            try:
+                self.backup_with_reconnect(plan, volume)
+            finally:
+                self.relay=None
+            if self.relay_errors:
+                self.armed=False
+                return '主盘已完成。部分副本待补齐，请打开备份工具的分发队列。'+self.relay_errors[0][:180]
             return ('镜像已更新。移除的文件和同名旧版本可在回收区查找。' if plan.mode=='mirror'
                     else '备份完成。手机已删除的文件仍保留在当前备份中。')
         self.progress('phase', label='检查备份清单')
@@ -1147,6 +1160,13 @@ class Controller:
             self.progress('phase', label='检查空间与备份清单')
             b.check(volume and destinations.check(b.ROOT,volume)==volume,'目标磁盘已改变，请重新扫描。')
             try:
+                if getattr(self,'relay',None):
+                    def forward(updates,before):
+                        try:
+                            self.relay_errors.extend(relay.batch(self,updates,before))
+                        except Exception as exc:
+                            self.relay_errors.append('请重新核对多盘差异：'+str(exc))
+                    plan.replicate=forward
                 files.run(plan, self.effective_check(plan.mode))
                 return
             except Disconnected as exc:
@@ -1301,6 +1321,10 @@ class Controller:
 
     def api(self, data):
         op = data.get('op')
+        if op=='relayStatus':
+            with self.lock:
+                b.check(not self.busy,'请等待当前任务结束。')
+                return relay.status(self)
         if op=='replica':
             with self.lock:
                 self.check_location(data)

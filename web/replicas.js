@@ -1,4 +1,36 @@
 'use strict'
+let fanPlan,queueRows
+const fanRequest=id=>fanPlan?.preview===id?fanPlan:null
+async function relayPanel(act,i){
+  if(act==='replicaRetry'){
+    close()
+    return start('relayRetry',{ticket:queueRows[i].id})
+  }
+  if(act==='replicaQueue'){
+    queueRows=(await call('relayStatus')).rows
+    return showDialog('分发队列',queueRows.map((r,j)=>`<section class="panel"><h3>${esc(r.source)}</h3>
+    <p>${r.count} 项 · 已暂存 ${r.stored} 项</p><p>${esc(r.targets.join(' · '))}</p><small>${esc(r.error)}</small>
+    ${button('replicaRetry','补齐该批次','primary','',`data-i="${j}"`)}</section>`).join('')||'<p>没有待补齐批次。</p>')
+  }
+  if(act==='replicaConfigure'){
+    const keys=checkedDrives()
+    if($('#fanSave').dataset.preview!==state.preview?.id)throw Error('备份预览已变化。')
+    fanPlan=keys.length?{keys,preview:state.preview.id,stage:$('#stageDisk').checked,path:$('#stagePath').value.trim(),
+      limit:Number($('#stageLimit').value),encrypt:$('#stageEncrypt').checked}:null
+    close()
+    return toast(keys.length?'已设置本次分发。请核对后启动备份。':'本次仅写入主盘。')
+  }
+  const d=await call('replica')
+  const prev=fanRequest(state.preview.id)
+  showDialog('本次并行分发',`<p>仅分发本次手动备份中新增和更新的原图。旧照片请先通过多盘同步中心补齐。目标离线时保留队列。</p>
+    ${d.rows.filter(m=>!m.source).map(m=>`<label class="pick"><input type="checkbox" name="replica" value="${esc(m.id)}" ${prev?.keys.includes(m.id)?'checked':''}>${esc(m.path)} · ${m.online?'在线':'离线'}</label>`).join('')||'请先在多盘同步中心登记目标。'}
+    <label class="pick"><input type="checkbox" id="stageDisk" ${prev?.stage?'checked':''}>暂存增量，允许来源离线</label>
+    <div class="searchbar"><input id="stagePath" placeholder="独立空目录或已有暂存目录" value="${esc(prev?.path||'')}"></div>
+    <label>上限 GiB <input id="stageLimit" type="number" min="1" max="32768" value="${prev?.limit||32}"></label>
+    <label class="pick"><input id="stageEncrypt" type="checkbox" ${prev?.encrypt===false?'':'checked'}>用当前 Windows 账户保护暂存内容</label>
+    <p class="sub">暂存不足时需接回来源。每个目标校验成功后才清理暂存。取消全部勾选可恢复单盘备份。</p>
+    ${button('replicaConfigure','仅本次使用','primary','',`id="fanSave" data-preview="${esc(state.preview.id)}"`)}`)
+}
 let replicaData
 const checkedDrives=()=>Array.from(document.querySelectorAll('[name=replica]:checked'),e=>e.value)
 function replicaSummary(r){
@@ -11,6 +43,7 @@ function replicaSummary(r){
    ${!r.warning?button('replicaApply','确认增量同步','primary'):''}</section>`
 }
 async function replicaAction(act,i){
+  if(['replicaFan','replicaConfigure','replicaQueue','replicaRetry'].includes(act))return relayPanel(act,i)
   if(act.startsWith('replicaAlbum'))return manualAlbums(act)
   let data={}
   if(act==='replicaRegister')data={action:'register',path:$('#replicaPath').value.trim()}

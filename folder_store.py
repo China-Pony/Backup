@@ -493,6 +493,8 @@ def publish(plan, updates, stage=None, *, strict=False, checked=False, finish=Fa
         rollback()
         raise
     retire(log)
+    if updates and getattr(plan,'replicate',None):
+        plan.replicate(updates,prior_hashes)
 
 
 def materialize(plan, point, stage, strict, checked):

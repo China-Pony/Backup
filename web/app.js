@@ -406,7 +406,7 @@ function paint() {
     const pct = Math.min(100, Math.floor((j.done / Math.max(1, j.size)) * 100))
     const focusedStop=document.activeElement?.dataset.act==='stop'
     const transferring=['backup','auto'].includes(j.kind)
-    const waiting=['replica','verify','migrate','compare','audit','versions','recoverVersions','restore','purge','album','aiRun','aiDownload','exportAlbum'].includes(j.kind)?'正在处理本地文件':'请保持手机连接'
+    const waiting=['relayRetry','replica','verify','migrate','compare','audit','versions','recoverVersions','restore','purge','album','aiRun','aiDownload','exportAlbum'].includes(j.kind)?'正在处理本地文件':'请保持手机连接'
     $('#activity').innerHTML =
       `<div class="panel"><div class="between"><h2>${esc(j.label)}</h2>${button('stop', j.kind === 'backup' ? '暂停备份' : j.kind==='aiRun'?'暂停分析':'停止任务', 'danger', '', j.stopping ? 'disabled' : '')}</div>
    <progress aria-label="本阶段进度" max="100" ${j.size ? 'value="' + pct + '"' : ''}></progress><div class="between sub">
@@ -532,6 +532,7 @@ function preview() {
  ${state.health?.risk || state.volumeNotice ? `<p class="alert error space">${esc(state.health?.risk?diskRisk(state.health):state.volumeNotice)}${button('changeDrive','更换位置','secondary','',disabled())}</p>` : ''}
  ${p.longPaths ? `<p class="alert warning space">${num(p.longPaths)} 项的临时或最终路径较长，助手会使用 Windows 扩展路径。为方便在其他软件中打开，建议使用较短的备份根目录。</p>` : ''}
  ${p.warning ? `<div class="alert error space">${esc(p.warning)}</div>` : ''}
+ ${p.actions&&!state.busy&&state.mode==='append'&&!p.mobile?button('replicaFan',fanRequest(p.id)?'已选 '+fanRequest(p.id).keys.length+' 个分发目标':'本次并行分发…','secondary','drive'):''}
  ${p.actions && !state.busy?`<label class="pick"><input type="checkbox" id="shutdown" data-preview="${esc(p.id)}">仅本次备份成功后倒计时 120 秒关机</label><div class="sub">请保持页面打开。当前接收速度${state.limit?'上限 '+state.limit+' MB/s':'不限'}。${button('prefs','传输与通知','link')}</div>`:''}
  <div class="actions space">${button('backup', startLabel, 'primary', 'archive', p.warning || !p.actions || state.busy ? 'disabled' : '')}${button(p.mobile?'mobileAgain':'scan', '重新扫描', 'secondary', 'refresh', disabled())}${p.mobile?button('mobile','返回手机相册','link'):''}</div></section>`
 }
@@ -912,7 +913,7 @@ function preferences() {
     <p>备份完成、USB 中断、任务失败或检测到磁盘风险时提醒。Windows 通知设置可能影响显示。开启并保存后会发送测试通知。</p>
     <div class="actions">${button('close','取消')}${button('savePrefs','保存设置','primary')}</div>`)
 }
-const taskNames={replica:'多盘同步',mobile:'手机相册',aiRun:'本地分析',aiDownload:'下载模型',exportAlbum:'导出相册',vaultSave:'加密快照',vaultCheck:'加密核验',vaultRestore:'解密另存',ruleTest:'规则预览',rescue:'恢复核验',applyRescue:'灾难恢复',backup:'手动备份',auto:'自动备份',scan:'扫描',space:'空间检查',stats:'统计',album:'相册',power:'关机',alert:'通知',health:'硬盘健康',refresh:'刷新',test:'测速',repair:'修复',audit:'完整性检查',verify:'校验',restore:'恢复',migrate:'复制迁移',compare:'比较',duplicates:'重复检查',omissions:'遗漏检查',versions:'历史版本',purge:'清理回收区',recoverVersions:'恢复版本',install:'安装工具'}
+const taskNames={relayRetry:'补齐副本',replica:'多盘同步',mobile:'手机相册',aiRun:'本地分析',aiDownload:'下载模型',exportAlbum:'导出相册',vaultSave:'加密快照',vaultCheck:'加密核验',vaultRestore:'解密另存',ruleTest:'规则预览',rescue:'恢复核验',applyRescue:'灾难恢复',backup:'手动备份',auto:'自动备份',scan:'扫描',space:'空间检查',stats:'统计',album:'相册',power:'关机',alert:'通知',health:'硬盘健康',refresh:'刷新',test:'测速',repair:'修复',audit:'完整性检查',verify:'校验',restore:'恢复',migrate:'复制迁移',compare:'比较',duplicates:'重复检查',omissions:'遗漏检查',versions:'历史版本',purge:'清理回收区',recoverVersions:'恢复版本',install:'安装工具'}
 async function taskHistory() {
   reportData=await call('tasks')
   const labels={success:'完成',error:'失败',stopped:'已取消',warning:'警告',info:'提示'}
@@ -930,13 +931,14 @@ function manualBackup(preview,confirm) {
     return
   }
   close()
-  return start('backup',{preview,confirm,safety:confirm,shutdown:false})
+  return start('backup',{preview,confirm,safety:confirm,shutdown:false,relay:fanRequest(preview)})
 }
 function tools() {
   const s = state
   const h = s.health
   return `<div class="tool-grid">
 <section class="panel"><h2>检查与修复</h2>
+ ${toolRow('clock','分发队列','查看离线目标，使用暂存或来源补齐。',button('replicaQueue','查看队列','secondary','',disabled()))}
  ${toolRow('drive','多盘同步中心','管理备份组，复用已校验的副本记录。',button('replicaOpen','管理副本','primary','',disabled()))}
  ${toolRow('drive','硬盘健康 · '+esc(s.drive),h?h.model+' · '+(h.temperature==null?'温度未知':h.temperature+' °C')+' · '+(h.risk?'有风险记录':'查看详细数据'):'读取物理磁盘、SMART、温度与 Windows 异常记录。',button('health','健康详情','secondary','',disabled()))}
  ${toolRow('shield','原图完整性检查与修复','定位异常文件，可从原手机修复。',button('auditPanel',s.audit?'查看检查报告':'检查原图','primary','',disabled()))}
@@ -1764,7 +1766,7 @@ async function handle(act, i) {
       const {id,confirm}=$('dialog [data-act=approvePower]').dataset
       if (state.preview?.id!==id || state.busy) throw Error('备份预览已过期，请重新扫描。')
       close()
-      return start('backup',{preview:id,safety:confirm,confirm:confirm || undefined,shutdown:true})
+      return start('backup',{preview:id,relay:fanRequest(id),safety:confirm,confirm:confirm || undefined,shutdown:true})
     }
     case 'confirmMirror': {
       if(state.preview?.danger&&!$('#mirrorSafety')?.checked) throw Error('请先确认大批量移除。')
