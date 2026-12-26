@@ -113,6 +113,15 @@ async function check() {
         }
       }
     }
+    await page.locator('[data-nav=gallery]').click()
+    await click('pageStart')
+    await page.locator('#pageSlice .photo-box img').first().waitFor()
+    await layout('paged grid')
+    await page.fill('#sliceTerm','no-such-name')
+    await click('pageApply')
+    await page.waitForFunction(()=>album?.page?.total===0&&!state.busy)
+    await click('pageFull')
+    await page.waitForFunction(()=>album?.canCollect&&!state.busy)
     // The launcher only navigates. It must not open an operation or begin a job.
     await page.locator('[data-nav=home]').click()
     await page.setViewportSize({width:1366,height:768})

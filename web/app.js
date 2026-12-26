@@ -223,7 +223,7 @@ function go(next,menu=false) {
     start('mobile',{browse:true}).catch(e=>toast(e.message))
   if(next==='gallery'&&!state.busy){
     if(state.albumDeferred)action('start',{kind:'album',expand:state.album}).catch(e=>toast(e.message))
-    else if(!state.album)start('album',{videos:true}).catch(e=>toast(e.message))
+    else if(!state.album)start('album',{videos:true,paged:preferPages()}).catch(e=>toast(e.message))
   }
   if(next==='stats'&&!state.stats&&!state.busy)start('stats',{reuse:true}).catch(e=>toast(e.message))
   if(!state.busy&&!pending&&(
@@ -528,6 +528,7 @@ function paint() {
   if(view==='tools') filterTools()
   if(view==='returnPhone')drawReturn()
   else rtObserver?.disconnect()
+  if(view==='gallery'&&$('#pageSlice')) drawSlice()
   if (view==='gallery'&&$('#photos')) drawPhotos()
   else observeSelection()
   if (view==='mobile') drawMobile()
@@ -833,12 +834,17 @@ document.addEventListener('input',e=>{
   applyGridSize()
   uiPreference('tile',2,gridSize)
 })
+function preferPages(){
+  return state.packs.reduce((n,p)=>n+(p.native?p.count:0),0)>3000
+}
 function galleryPage() {
+  if(!state.busy&&album?.page&&album.id===state.album)return pageGrid()
   const ready=!state.busy&&!state.albumDeferred&&state.album&&state.album===album?.id
   const head=`<section class="panel library"><div class="headline"><h2>本地相册</h2>
     ${ready?button('galleryTools','图库工具','link','sliders',`aria-controls="galleryActions" aria-expanded="${showGalleryTools}"`):''}
     <div class="actions" id="galleryActions">
     ${album?.canCollect?button('aiPanel','本地智能相册','secondary','search',disabled()):''}
+    ${button('pageStart','分页快览','secondary','grid',disabled())}
     ${button('previewOptions','预览与缓存')}
     ${button('reloadAlbum','刷新','secondary','refresh',disabled())}
     ${button('similar','查找相似照片','secondary','search',disabled())}
@@ -942,12 +948,14 @@ function loadTiles(){
   if(pane){
     const top=pane.getBoundingClientRect().top
     const positions=new Map(tileQueue.map(box=>[box,box.getBoundingClientRect()]))
-    const priority=box=>positions.get(box).bottom<=top?1:0
+    const middle=top+pane.clientHeight/2
+    const priority=box=>Math.abs((positions.get(box).top+positions.get(box).bottom)/2-middle)
     tileQueue.sort((a,b)=>priority(a)-priority(b))
   }
   flushTiles()
 }
 function flushTiles(){
+  if(performance.now()<tilesAfter)return
   while(tileReads<2&&tileQueue.length){
     const box=tileQueue.shift()
     if(!box.isConnected||!album)continue
@@ -1194,7 +1202,7 @@ function preferences() {
     <p>备份完成、USB 中断、任务失败或检测到磁盘风险时提醒。Windows 通知设置可能影响显示。开启并保存后会发送测试通知。</p>
     <div class="actions">${button('close','取消')}${button('savePrefs','保存设置','primary')}</div>`)
 }
-const taskNames={returnScan:'检查手机缺失项',returnPlan:'预检恢复清单',returnWrite:'恢复到手机',relayRetry:'补齐副本',replica:'多盘同步',mobile:'手机相册',aiRun:'本地分析',aiDownload:'下载模型',exportAlbum:'导出相册',vaultSave:'加密快照',vaultCheck:'加密核验',vaultRestore:'解密另存',ruleTest:'规则预览',rescue:'恢复核验',applyRescue:'灾难恢复',backup:'手动备份',auto:'自动备份',scan:'扫描',space:'空间检查',stats:'统计',album:'相册',power:'关机',alert:'通知',health:'硬盘健康',refresh:'刷新',test:'测速',repair:'修复',audit:'完整性检查',verify:'校验',restore:'恢复',migrate:'复制迁移',compare:'比较',duplicates:'重复检查',omissions:'遗漏检查',versions:'历史版本',purge:'清理回收区',recoverVersions:'恢复版本',install:'安装工具'}
+const taskNames={warm:'生成预览',returnScan:'检查手机缺失项',returnPlan:'预检恢复清单',returnWrite:'恢复到手机',relayRetry:'补齐副本',replica:'多盘同步',mobile:'手机相册',aiRun:'本地分析',aiDownload:'下载模型',exportAlbum:'导出相册',vaultSave:'加密快照',vaultCheck:'加密核验',vaultRestore:'解密另存',ruleTest:'规则预览',rescue:'恢复核验',applyRescue:'灾难恢复',backup:'手动备份',auto:'自动备份',scan:'扫描',space:'空间检查',stats:'统计',album:'相册',power:'关机',alert:'通知',health:'硬盘健康',refresh:'刷新',test:'测速',repair:'修复',audit:'完整性检查',verify:'校验',restore:'恢复',migrate:'复制迁移',compare:'比较',duplicates:'重复检查',omissions:'遗漏检查',versions:'历史版本',purge:'清理回收区',recoverVersions:'恢复版本',install:'安装工具'}
 async function taskHistory() {
   reportData=await call('tasks')
   const labels={success:'完成',error:'失败',stopped:'已取消',warning:'警告',info:'提示'}
@@ -1750,6 +1758,8 @@ function updateSelection() {
   for (const el of document.querySelectorAll('[data-act=libRecover],[data-act=libDelete]')) el.disabled=!selected.size
 }
 async function handle(act, i) {
+  if(['pageStart','pageApply','pageFull','pagePrev','pageNext','pageOpen','pageJump'].includes(act))return sliceAction(act,i)
+  if(['cacheOptimize','cacheCoverage','cacheWarm'].includes(act))return previewHandle(act,i)
   if(act==='jumpTo') return jumpTo(i)
   if(act==='toSelection')return $('#selectionBar')?.scrollIntoView({block:'center'})
   if(act==='galleryTools'){

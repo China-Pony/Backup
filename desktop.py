@@ -18,6 +18,7 @@ import health
 import insights
 import library_view
 import incremental
+import paged_library
 import gallery
 import studio
 import previews
@@ -207,6 +208,7 @@ class Controller:
         self.library_view=None
         self.stats_rows=None
         self.vision=vision.config(pref.get('vision',{}))
+        self.pending_warm=None
         self.cache=previews.Cache(self.settings,pref)
         self.album_db = self.settings.with_name('albums.sqlite3')
         self.album_plan = self.exported = None
@@ -650,6 +652,11 @@ class Controller:
                     if self.auto_device:
                         self.trigger_auto()
                 self.trigger_patrol()
+                if self.pending_warm and not self.busy and not self.preview and self.state['storage']:
+                    location,names=self.pending_warm
+                    self.pending_warm=None
+                    if location==self.state['locationId'] and self.cache.config['enabled'] and self.cache.config.get('autoWarm'):
+                        self.start(dict(kind='warm',recent=names))
 
     def trigger_patrol(self):
         days=self.state['patrol']
@@ -701,7 +708,7 @@ class Controller:
         kind = params.get('kind')
         b.check(kind in ('refresh','scan','backup','verify','restore','test','install',
                          'audit','repair','omissions','duplicates','auto','compare','migrate','replica','relayRetry',
-                         'returnScan','returnPlan','returnWrite','versions','recoverVersions','purge','stats','space','album','mobile','aiRun','aiDownload','exportAlbum','rescue','applyRescue','ruleTest','vaultSave','vaultRestore','vaultCheck'), '无效任务。')
+                         'returnScan','returnPlan','returnWrite','versions','recoverVersions','purge','stats','space','album','mobile','warm','aiRun','aiDownload','exportAlbum','rescue','applyRescue','ruleTest','vaultSave','vaultRestore','vaultCheck'), '无效任务。')
         with self.lock:
             b.check(not self.exiting and not self.busy, '请等待当前任务结束。')
             self.check_location(params)
@@ -1069,7 +1076,7 @@ class Controller:
             b.check(self.vision['enabled'],'请先启用本地分析。')
             report=self.reports.get('album')
             b.check(report and report['id']==params.get('id') and report.get('_device')
-                    and not report.get('deferred'),'请刷新图库。')
+                    and not report.get('page') and not report.get('deferred'),'请刷新图库。')
             if kind=='aiDownload':
                 return vision_models.install(self.settings.parent/'models',params.get('model'))
             destinations.check(b.ROOT,report['_volume'])
@@ -1110,10 +1117,19 @@ class Controller:
                 self.exported=(folder,plan['volume'])
                 self.album_plan=None
             return f"已导出并校验 {plan['count']} 个原件，保存到 {folder}"
+        if kind=='warm':
+            volume=destinations.check(b.ROOT,self.volume)
+            view=self.view_index(b.ROOT,volume)
+            return paged_library.warm(self.cache,view,params.get('edge',360),params.get('recent'))
         if kind in ('album','mobile'):
             volume=destinations.check(b.ROOT,self.volume)
             snapshot=None
             view=self.view_index(b.ROOT,volume)
+            if kind=='album' and params.get('paged') is True:
+                report=paged_library.page(self.settings,view,params)
+                self.update(collectionVersion=report['collectionVersion'])
+                self.save_report('album',report)
+                return '分页图库已就绪。'
             if kind=='album' and params.get('expand'):
                 # The mobile card view has no use for SQLite memberships. Add them
                 # only once, retaining selection, thumbnail keys and group order.
@@ -1413,6 +1429,8 @@ class Controller:
                             self.relay_errors.append('请重新核对多盘差异：'+str(exc))
                     plan.replicate=forward
                 files.run(plan, 'original' if plan.verify_all or plan.partial_scan else self.effective_check(plan.mode))
+                if self.cache.config['enabled'] and self.cache.config.get('autoWarm') and plan.delta:
+                    self.pending_warm=(self.state['locationId'],[r[0] for r in plan.delta])
                 if getattr(plan,'baseline',0):
                     self.record_scan(plan,volume)
                 return
@@ -1627,6 +1645,9 @@ class Controller:
             with self.lock:
                 self.check_location(data)
                 b.check(not self.busy,'请等待当前任务结束。')
+                if data.get('action')=='coverage':
+                    view=self.view_index(b.ROOT,destinations.check(b.ROOT,self.volume))
+                    return paged_library.coverage(self.cache,view)
                 return self.cache.settings(data,self.write_settings)
         if op=='collection':
             with self.lock:
@@ -1645,7 +1666,7 @@ class Controller:
                     if data['action']=='cover':
                         return dict(data=self.cache.get(k),enabled=self.cache.config['enabled'])
                     return self.cache.cover(k,data.get('image',''))
-                b.check(not report.get('deferred'),'请先打开图库并加载相册。')
+                b.check(not report.get('page') and not report.get('deferred'),'请先打开完整图库并加载相册。')
                 if data.get('action')=='preview':
                     self.album_plan=albums.plan(self.album_db,report,data)
                     return {k:v for k,v in self.album_plan.items() if not k.startswith('_')}

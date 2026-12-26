@@ -95,7 +95,7 @@ class Cache:
             if op=='save':
                 limit=data.get('limit')
                 b.check(type(limit)==int and 16<=limit<=32768,'缓存容量需为 16 到 32768 MiB。')
-                cfg.update(enabled=data.get('enabled') is True,limit=limit)
+                cfg.update(enabled=data.get('enabled') is True,limit=limit,autoWarm=data.get('autoWarm') is True)
                 if cfg['enabled']:
                     folder=destinations.parse(data.get('folder') or self.default)
                     vol=destinations.volume(folder)
@@ -125,6 +125,16 @@ class Cache:
             if 'token' in cfg:
                 try:
                     with self.connect(cfg) as db:
+                        if op=='optimize':
+                            for k,blob in db.execute('select id,payload from thumb'):
+                                try:
+                                    self.decode(blob)
+                                except (ValueError,OSError):
+                                    db.execute('delete from thumb where id=?',(k,))
+                            db.commit()
+                            db.execute('pragma optimize')
+                            db.execute('vacuum')
+                            self.warning=''
                         if op=='clear':
                             db.execute('DELETE FROM thumb')
                             self.warning=''
@@ -139,7 +149,7 @@ class Cache:
                     if op not in ('info','save'):
                         raise
                     self.warning=str(exc)
-            return dict(count=count,used=used,warning=self.warning,**{k:cfg[k] for k in ('folder','limit','enabled','encrypted')})
+            return dict(count=count,used=used,warning=self.warning,autoWarm=cfg.get('autoWarm',False),**{k:cfg[k] for k in ('folder','limit','enabled','encrypted')})
 
     def decode(self,blob):
         raw=protect(blob,True) if self.config['encrypted'] else blob

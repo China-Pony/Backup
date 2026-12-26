@@ -78,7 +78,7 @@ async function loadPage(stamp){
     try{await action('start',{kind:'album',expand:state.album})}catch(e){restorePage=null;toast(e.message)}
   }else if(view==='gallery'&&!state.album){
     // Rebuild only the read-only album report. Never replay pending jobs.
-    try{await start('album',{videos:true})}catch(e){restorePage=null;toast(e.message)}
+    try{await start('album',{videos:true,paged:preferPages()&&!old.collectionId&&!old.photoQ&&!old.photoFilter})}catch(e){restorePage=null;toast(e.message)}
   }else if(view==='stats'&&!state.stats){
     try{await start('stats',{reuse:true})}catch(e){restorePage=null;toast(e.message)}
   }

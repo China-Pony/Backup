@@ -5,6 +5,8 @@ from pathlib import Path
 from unittest.mock import patch
 import backup as b
 import incremental as inc
+import paged_library
+from types import SimpleNamespace
 
 
 def measure(label,fn):
@@ -27,6 +29,11 @@ def run(n):
             files[f'DCIM/{i}/IMG_{i}.jpg'][0]+=1
         state['revision']='v2'
         measure('20 changes',lambda:inc.record(path,state,time.time(),'v1',[f'DCIM/{i}/IMG_{i}.jpg' for i in range(20)]))
+        view=SimpleNamespace(state=state,key=('benchmark','volume','v2'),volume='volume',check_current=lambda:None)
+        query=lambda opts:paged_library.page(Path(tmp)/'settings.json',view,opts)
+        assert len(measure('first page',lambda:query({}))['items'])==60
+        assert len(measure('warm page',lambda:query({'offset':120}))['items'])==60
+        assert measure('search',lambda:query({'term':'IMG_1234.jpg'}))['page']['total']==1
 
 
 if __name__=='__main__':
