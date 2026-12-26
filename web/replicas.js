@@ -35,7 +35,7 @@ let safetyRows=[],safetyFilter='all',safetyPage=0
 function safetyControls(d){
   const cfg=d.inspection||{}
   const options=(all,value,suffix)=>all.map(n=>`<option value="${n}" ${n===value?'selected':''}>${n}${suffix}</option>`).join('')
-  return `<h3>数据安全中心</h3>
+  return `<h3 class="sync-heading">数据安全中心</h3>
   <p class="sub">当前库与上方勾选的副本参与。轮换回读最久未核验的原图，单独记录各盘进度。暂存与离线盘不计入。</p>
   <div class="actions"><label>期望副本 <select id="safeCount">${options([2,3,4,5],cfg.copies||2,' 份')}</select></label>
    <label>本次巡检 <select id="safePercent">${options([5,10,25,100],cfg.percent||5,'%')}</select></label>
@@ -106,13 +106,14 @@ async function replicaAction(act,i){
   showDialog('多盘同步中心',`<p class="sub">同一手机的副本组成一组。当前来源 · ${esc(d.source)}</p>
     ${replicaSummary(d.report)}
     ${d.rows.map((m,j)=>`<div class="entry"><label class="grow pick"><input type="checkbox" name="replica" value="${esc(m.id)}" ${m.source||!m.online?'disabled':''}><span>${esc(m.path)}<br><small>${m.source?'当前来源 · ':''}${m.online?num(m.count)+' 项 · '+esc(m.version||'空副本')+(m.pending?' · 待续传':''):'离线或身份不符'}${m.checked?' · 最近巡检 '+esc(m.checked):''}</small></span></label>${m.source?'':button('replicaForget','取消登记','link','',`data-i="${j}"`)}</div>`).join('')}
-    <div class="searchbar"><input id="replicaPath" placeholder="目标备份根目录的完整路径"><button class="secondary" data-act="replicaRegister">登记副本</button></div>
+    <div class="searchbar"><input aria-label="目标备份根目录" id="replicaPath" placeholder="目标备份根目录的完整路径"><button class="secondary" data-act="replicaRegister">登记副本</button></div>
+    <h3 class="sync-heading">原图增量同步</h3>
     <p class="sub">增量同步只处理当前原图和目录。回收区及旧版归档请使用完整迁移。首次核对已有内容，以后复用记录。完成后重新打开本页查看预览。</p>
     <label class="pick"><input type="checkbox" id="replicaDeep">本次重新校验来源和目标原图</label>
     <div class="actions">${button('replicaPreview','预览增量分发','primary')}${button('replicaUnion','预览双向或多盘合并')}</div>
     <p class="sub">分发从当前库写入勾选的目标。合并还会将各盘独有原图补回当前库。同路径内容分叉时停止合并。</p>
     ${safetyControls(d)}
-    <h3>相册整理 · 仅手动执行</h3>
+    <h3 class="sync-heading">相册整理 <span class="pill caution">仅手动执行</span></h3>
     <p class="sub">勾选上方目标，单独同步自建相册、成员、评分、标签、收藏、备注和动态规则。确认后会在各盘写入含明文路径的整理快照。</p>
     <select id="syncPolicy" aria-label="整理同步策略"><option value="merge">智能合并 · 冲突保留目标</option><option value="add">仅添加</option><option value="source">来源覆盖 · 包括整理删除</option></select>
     <label class="pick"><input id="syncDraft" type="checkbox">包含选片草稿</label>

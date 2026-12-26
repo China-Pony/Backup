@@ -20,6 +20,7 @@ const paths = {
   more: 'M9 5l7 7-7 7',
   back: 'M15 5l-7 7 7 7',
   refresh: 'M21 11a9 9 0 0 0-16-5L3 9m0-6v6h6M3 13a9 9 0 0 0 16 5l2-3m0 6v-6h-6',
+  sliders: 'M3 6h4m4 0h10M3 12h11m4 0h3M3 18h6m4 0h8 M11 6a2 2 0 1 1-4 0 2 2 0 1 1 4 0M18 12a2 2 0 1 1-4 0 2 2 0 1 1 4 0M13 18a2 2 0 1 1-4 0 2 2 0 1 1 4 0',
   arrow: 'M3 12h18m-7-7 7 7-7 7',
   close: 'M5 5l14 14M19 5 5 19',
   clock: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0 M12 6v6l4 2',
@@ -199,9 +200,10 @@ function updatePower(s) {
 }
 function go(next,menu=false) {
   rememberPage(next,menu)
+  if(menu&&next==='tools') toolQuery=''
   openMenu(false)
   restorePage=null
-  if(next!=='gallery') mobileScope=''
+  if(next!=='gallery') { mobileScope=''; showGalleryTools=false }
   view = next
   revision = ''
   paint()
@@ -453,8 +455,7 @@ function paint() {
     s.storage?.recycle,
     s.mode,
     s.legacy,
-    s.packs.length,
-    s.packs[0]?.name,
+    s.packs,
     s.busy,
     s.preview?.id,
     s.preview?.warning,
@@ -473,6 +474,7 @@ function paint() {
   const val = $('#query')?.value
   const expanded = $('.preview details')?.open && $('.preview')?.dataset.preview===s.preview?.id
   $('#page').innerHTML = { home, phone, returnPhone:returnPage, history: historyView, search: searchView, tools, settings:settingsPage, stats:statsPage, gallery:galleryPage, mobile:mobilePage }[view]()
+  if(view==='tools') filterTools()
   if(view==='returnPhone')drawReturn()
   else rtObserver?.disconnect()
   if (view==='gallery') drawPhotos()
@@ -512,14 +514,14 @@ function modes() {
     `<button class="mode-option" data-act="${key}" aria-pressed="${state.mode === key}" ${disabled()}>
       ${icon(symbol)}<span><strong>${name}</strong><small>${tip}</small></span>
       ${state.mode === key ? icon('check') : ''}</button>`
-  return `<section class="modes"><div class="headline"><h2>备份模式</h2>
+  return `<section class="modes ${mirror?'mirror':''}"><div class="headline"><h2>备份模式</h2>
     <div class="actions">${button('current', '当前备份', 'link', 'folder', state.storage?.current ? '' : 'disabled')}
     ${button('bin', '回收区', 'link', 'archive', state.storage?.recycle ? '' : 'disabled')}</div></div>
     <div class="mode-options" role="group" aria-label="备份模式">
-    ${choice('append', 'shield', '只增不删', '只传新增和修改的文件，保留手机已删的原图。')}
-    ${choice('mirror', 'refresh', '镜像模式', '同步所选目录，确认后将多余副本移入回收区。')}
+    ${choice('append', 'shield', '只增不删', '传输新增和修改项，保留手机已删的原图。')}
+    ${choice('mirror', 'refresh', '镜像模式', '同步所选目录，多余副本移入回收区。')}
     </div><p class="sub">${mirror
-      ? '逐文件核对内容，复扫可能较久。只处理所选范围，手机和未选目录不受影响。'
+      ? '确认后才会移入回收区。逐个核对文件可能较久，手机和未选目录不受影响。'
       : '原图按手机目录保存，可直接打开。同名文件更新前，旧版本移入回收区。'}</p>
     ${state.legacy ? '<p class="sub">旧 TAR 归档独立保留。首次生成普通文件夹需要重新传输原件，请核对空间。</p>' : ''}</section>`
 }
@@ -530,7 +532,7 @@ function preview() {
   const initial = !state.packs.some(row => row.native)
   const heading = partial ? '断点续传预览' : mirror ? '镜像备份预览' : initial ? '首次备份预览' : '增量备份预览'
   const startLabel = p.confirm ? '核对镜像变更' : partial ? '继续备份' : mirror ? '开始镜像备份' : initial ? '开始首次备份' : '开始增量备份'
-  return `<section class="panel preview" data-preview="${esc(p.id)}"><div class="headline"><h2>${heading}</h2><span class="pill">${p.actions ? '等待确认' : '已是最新'}</span></div>
+  return `<section class="panel preview${mirror?' mirror':''}" data-preview="${esc(p.id)}"><div class="headline"><h2>${heading}</h2><span class="pill">${p.actions ? '等待确认' : '已是最新'}</span></div>
  ${p.mobile?'<div class="alert"><div><b>仅同步所选相册 · '+(mirror?'镜像':'只增不删')+'</b><p>'+p.roots.map(r=>esc(sourceName(r))).join('、')+'</p><small>包含子目录及配套文件。其他目录和常规备份设置保持不变。</small></div></div>':''}
  <div class="metrics">${[
    [partial ? '预计还需传输' : 'USB 待传数据', size(p.usbBytes - (partial?.credit || 0))],
@@ -547,7 +549,7 @@ function preview() {
  <p class="sub">按 SHA-256 匹配。复制会占用独立空间，移动直接调整路径。预计新增文件占用 ${size(p.size-p.moveBytes)}，不含临时包。</p></div>` : ''}
  <div class="between space"><b>文件与目录变更</b>${button('details','查看全部变更','link','more',disabled())}</div>
  ${p.missing ? `<p class="alert error">有 ${num(p.missing)} 个历史文件在手机和当前备份中都找不到，请查看明细。${mirror ? '确认镜像会清除这些失效记录。' : ''}</p>` : ''}
- ${p.absent || p.prune || p.missing ? `<div class="changes between"><span>${mirror
+ ${p.absent || p.prune || p.missing ? `<div class="changes between ${mirror?'warning':''}"><span>${mirror
    ? `${p.renames ? '移动或改名 '+num(p.renames)+' 个 · ' : ''}待移入回收区 ${num(p.remove)} 个文件${p.prune ? ' · 清理 ' + num(p.prune) + ' 个空目录' : ''}`
    : `手机已删除，电脑保留 ${num(p.absent)} 个文件`}</span>
    ${button('changes', '查看明细', 'link', 'more', disabled())}</div>` : ''}
@@ -571,10 +573,13 @@ function home() {
   const s=state
   const collapsed=s.preview&&hiddenPreview===s.preview.id
   const top=s.preview && !s.busy && !collapsed ? preview() : s.busy && s.job?.kind!=='refresh' ? '' : hero()
-  const welcome=s.welcome?`<div class="alert">${icon('info')}<div class="grow">第一次备份？从连接手机到核对清单，只需三步。</div>${button('wizard','开始引导','secondary')}${button('finishWizard','跳过','link')}</div>`:''
+  const welcome=s.welcome&&!s.packs.length&&!s.preview&&!s.busy?`<div class="alert">${icon('info')}<div class="grow">第一次备份？从连接手机到核对清单，只需三步。</div>${button('wizard','开始引导','secondary')}${button('finishWizard','跳过','link')}</div>`:''
   if(s.preview?.mobile&&!s.busy)return top+'<section class="panel between"><p>本次仅处理已选相册。如需改为常规备份，请重新扫描全部目录。</p>'+button('scan','扫描全部目录','secondary','refresh')+'</section>'
   const resume=collapsed&&!s.busy?`<div class="alert">${icon('info')}<span class="grow">已保留本次预览，重新扫描将更新清单。</span>${button('showPreview','查看备份预览','secondary')}</div>`:''
-  return welcome + resume + top + `<section class="panel route">
+  const originals=s.packs.filter(p=>p.native)
+  const count=originals.reduce((total,p)=>total+p.count,0)
+  const bytes=originals.reduce((total,p)=>total+p.size,0)
+  return resume + top + welcome + `<div class="overview"><section class="panel route">
     <div class="headline"><h2>备份设置</h2>${button('original','原图备份','pill','info')}</div>
     <div class="route-grid">
       ${setting('choose','phone','blue','手机目录 · '+s.roots.length+' 个',s.roots.slice(0,3).map(sourceName).join('、')+(s.roots.length>3?' 等':'')+'（含子目录）')}
@@ -586,8 +591,15 @@ function home() {
     </div>
     ${modes()}
     </section>
-    <section class="panel history"><div class="headline"><h2>最近备份</h2>${button('history','全部记录','link','more')}</div>
-    ${s.packs.length?s.packs.slice(0,3).map(p=>entry(p,true)).join(''):empty('暂无备份记录','完成首次备份后，这里会显示已保存原图的批次。')}</section>`
+    <section class="panel history">
+    <div class="headline"><h2>当前备份库</h2>${button('open', '打开目录', 'link', 'folder', s.storage?.exists ? '' : 'disabled')}</div>
+    <div class="totals">
+      <div><small>已收录文件</small><strong>${num(count)}</strong></div>
+      <div><small>文件大小</small><strong>${size(bytes)}</strong></div>
+    </div>
+    ${s.legacy?'<small>统计不含旧版 TAR 归档。</small>':''}
+    <div class="headline"><h3>最近备份</h3>${button('history','全部记录','link','more')}</div>
+    ${s.packs.length?s.packs.slice(0,3).map(p=>entry(p,true)).join(''):empty('暂无备份记录','完成首次备份后，这里会显示已保存原图的批次。')}</section></div>`
 }
 function entry(p, compact = false) {
   return `<div class="entry">${box('archive', '')}<div class="grow"><h3>${esc(p.name)}</h3><p>${esc(date(p.date))} · ${num(p.count)} 个文件</p></div>
@@ -596,7 +608,7 @@ function entry(p, compact = false) {
 }
 function historyView() {
   const packs = state.packs
-  return libraryTools()+`<section class="panel space"><div class="headline"><h2>备份批次 · ${packs.length}</h2>${button('open', '打开目录', 'secondary', 'folder', state.storage?.exists ? '' : 'disabled')}</div>
+  return `<section class="panel space"><div class="headline"><h2>备份批次 · ${packs.length}</h2>${button('open', '打开目录', 'secondary', 'folder', state.storage?.exists ? '' : 'disabled')}</div>
  ${
    packs.length
      ? `<p>按写入批次列出当前原图和旧版归档。被替换或移出的文件可在回收区查找。</p>
@@ -605,20 +617,23 @@ function historyView() {
    .map((p) => entry(p))
    .join('')}${paging(historyPage, packs.length, 15)}`
      : empty('暂无备份记录', '连接手机并完成首次备份后再来查看。')
- }</section>`
+ }</section>`+libraryTools()
 }
 function paging(start, total, step) {
   return total <= step
     ? ''
     : `<div class="between space">${button('prev', '上一页', 'secondary', '', start === 0 ? 'disabled' : '')}<small>${start + 1} – ${Math.min(start + step, total)} / ${total}</small>${button('next', '下一页', 'secondary', '', start + step >= total ? 'disabled' : '')}</div>`
 }
+const searchRoots=()=>state.roots.filter(r=>r!=='.'&&r.length<256).slice(0,6)
 function searchView() {
-  return `<section class="panel recovery"><div class="headline"><h2>查找文件</h2>
+  const roots=searchRoots()
+  return `<section class="panel recovery"><div class="headline"><h2>查找文件</h2><div class="actions">
  ${button('returnPhone','恢复到手机','link','phone')}
  ${button('bin', '打开回收区查找旧版本', 'link', 'archive', state.storage?.recycle ? '' : 'disabled')}
- </div><form class="searchbar" id="find"><input id="query" placeholder="输入文件名或目录，例如 IMG_2026、DCIM/Camera" aria-label="搜索文件名或目录" value="${esc(query)}" required maxlength="256">
+ </div></div><form class="searchbar" id="find"><input type="search" id="query" placeholder="输入文件名或目录，例如 IMG_2026、DCIM/Camera" aria-label="搜索文件名或目录" value="${esc(query)}" required maxlength="256">
  <button class="primary">${icon('search')}查找</button></form>
- ${results ? `<small>找到 ${num(results.total)} 个版本，按备份时间倒序排列</small>${results.hits.map((h, i) => `<div class="entry">${box('photo', 'blue')}<div class="grow"><h3>${esc(h.name)}</h3><p>${esc(date(h.date))} · ${esc(h.archive)} · ${size(h.size)}</p></div>${button('restore', '恢复', 'link', 'down', `data-i="${i}" ${disabled()}`)}</div>`).join('')}${paging(offset, results.total, 25)}` : empty('查找照片和视频', '无需连接手机，也能查找电脑中已备份的文件。')}</section>`
+ ${roots.length?`<div class="actions quick-roots"><small>按目录名查找</small>${roots.map((r,i)=>button('findRoot',esc(r),'chip','folder',`data-i="${i}"`)).join('')}</div>`:''}
+ ${results&&!results.total?empty('没有匹配的文件','试试部分文件名，或从回收区查找移出的版本。'):results ? `<small>找到 ${num(results.total)} 个版本，按备份时间倒序排列</small>${results.hits.map((h, i) => `<div class="entry">${box('photo', 'blue')}<div class="grow"><h3>${esc(h.name)}</h3><p>${esc(date(h.date))} · ${esc(h.archive)} · ${size(h.size)}</p></div>${button('restore', '恢复', 'link', 'down', `data-i="${i}" ${disabled()}`)}</div>`).join('')}${paging(offset, results.total, 25)}` : empty('查找照片和视频', '无需连接手机，也能查找电脑中已备份的文件。')}</section>`
 }
 
 function toolRow(sym, heading, desc, buttons) {
@@ -628,7 +643,9 @@ function phone() {
   const s = state,
     p = s.phone,
     online = s.connection === 'online'
-  return `<section class="panel device"><div class="headline"><h2>${s.wireless?'无线设备':'USB 设备'}</h2>${button('wirelessPanel','无线连接','secondary','phone',disabled())}<span class="pill ${online?'ok':'caution'}">${statusNames[s.connection]}</span></div>
+  const meter=(label,value,max)=>value!=null&&max>0
+    ? `<progress aria-label="${label}" max="${max}" value="${value}" class="${value/max<.15?'low':''}"></progress>` : ''
+  return `<section class="panel device"><div class="headline"><h2>${s.wireless?'无线设备':'USB 设备'}</h2>${button('wirelessPanel','无线连接','secondary','phone',disabled())}</div>
  ${toolRow(
    'phone',
    esc(p.model || p.brand || 'Android 手机'),
@@ -645,9 +662,9 @@ function phone() {
  )}
  ${
    online
-     ? `<div class="metrics"><div><p>${icon('battery')}剩余电量</p><b>${p.battery == null ? '—' : p.battery + '%'}</b><small>${p.battery == null ? '' : p.charging ? '充电中或已充满' : '未充电'}</small></div>
- <div><p>${icon('phone')}手机可用</p><b>${p.total ? size(p.free) : '—'}</b></div>
- <div><p>${icon('archive')}手机总容量</p><b>${p.total ? size(p.total) : '—'}</b></div><div><p>${icon('drive')}电脑可用</p><b id="pc-free">${s.storage ? gib(s.storage.free) : '—'}</b></div></div>`
+     ? `<div class="metrics"><div><p>${icon('battery')}剩余电量</p><b>${p.battery == null ? '—' : p.battery + '%'}</b>${meter('剩余电量',p.battery,100)}<small>${p.battery == null ? '' : p.charging ? '充电中或已充满' : '未充电'}</small></div>
+ <div><p>${icon('phone')}手机可用</p><b>${p.total ? size(p.free) : '—'}</b>${meter('手机可用空间',p.free,p.total)}</div>
+ <div><p>${icon('archive')}手机总容量</p><b>${p.total ? size(p.total) : '—'}</b>${p.total?`<small>已用 ${size(p.total-p.free)}</small>`:''}</div><div><p>${icon('drive')}电脑可用</p><b id="pc-free">${s.storage ? gib(s.storage.free) : '—'}</b><small>${esc(s.drive)}</small></div></div>`
      : ''
  }
  <div class="actions space">${online ? button('choose', '浏览手机目录', 'primary', 'folder', disabled()) : button('guide', '连接指南', 'primary', 'cable')}
@@ -677,10 +694,15 @@ async function rescueResult() {
     ${itemTable(r.rows)}<div class="actions">${button('close','取消')}${r.count?button('applyRescue','确认执行','primary','',`data-report="${r.id}"`):''}</div>`)
   displayItems()
 }
-function libraryTools() {
-  return `<section class="panel"><h2>副本与历史版本</h2>
+function rescueTool(){
+  return toolRow('drive','灾难恢复中心','重建索引、从另一块硬盘修复，或按时间点批量另存。',button('rescuePanel','打开','secondary','',disabled()))
+}
+function libraryTools(multiDisk=false) {
+  return `<section class="panel"><h2>${multiDisk?'多盘同步与副本':'副本与历史版本'}</h2>
+  ${multiDisk?`${toolRow('drive','多盘同步中心','管理备份组，复用已校验的副本记录。',button('replicaOpen','管理副本','primary','',disabled()))}
+  ${toolRow('clock','分发队列','查看离线目标，使用暂存或来源补齐。',button('replicaQueue','查看队列','secondary','',disabled()))}`:''}
   ${toolRow('shield','加密副本','使用独立密码增量加密当前备份，核验或恢复到新目录。',button('vaultPanel','管理加密副本','secondary','',disabled()))}
-  ${toolRow('drive','灾难恢复中心','重建索引、从另一块硬盘修复，或按时间点批量另存。',button('rescuePanel','打开','secondary','',disabled()))}
+  ${multiDisk?'':rescueTool()}
   ${toolRow('drive','完整迁移与换盘','全量校验，含回收区与归档。日常增量请用备份工具中的多盘同步中心。',
     `<div class="actions">${state.transfer?button('transferReport','查看差异','link','',disabled()):''}${button('compare','选择目标','secondary','',disabled())}</div>`)}
   ${toolRow('clock','历史版本与回收区','按时间和路径浏览多个版本、查看变更记录，或批量另存。',`<div class="actions">${button('versions','历史版本','secondary','',disabled())}${button('bin','回收区','link','',disabled())}</div>`)}
@@ -688,15 +710,19 @@ function libraryTools() {
 }
 let photoFilter='',groupByPhoto=new Map()
 let album, photoRows=[], previewRows=[], photoStart=0, photoQ='', photoMonth='', photoOrder='new', photoIndex=0
+let showGalleryTools=false
 function galleryPage() {
-  const head=`<section class="panel"><div class="headline"><h2>本地相册</h2><div class="actions">
+  const ready=!state.busy&&state.album&&state.album===album?.id
+  const head=`<section class="panel library"><div class="headline"><h2>本地相册</h2>
+    ${ready?button('galleryTools','图库工具','link','sliders',`aria-controls="galleryActions" aria-expanded="${showGalleryTools}"`):''}
+    <div class="actions" id="galleryActions">
     ${album?.canCollect?button('aiPanel','本地智能相册','secondary','search',disabled()):''}
     ${button('previewOptions','预览与缓存')}
     ${button('reloadAlbum','刷新','secondary','refresh',disabled())}
     ${button('similar','查找相似照片','secondary','search',disabled())}
     ${button('readDates','读取拍摄时间','secondary','clock',disabled())}
     ${button('open','打开目录','link','folder',state.storage?.exists?'':'disabled')}</div></div>`
-  if (state.busy || !state.album || state.album!==album?.id)
+  if (!ready)
     return head+`<p>${state.busy?'任务结束后可浏览。':'刷新后浏览当前备份中的照片。'}</p></section>`
   const group=activeMobile()
   if(mobileScope&&!group)return head+empty('这个相册已变化','请返回手机相册重新选择。')+button('mobile','返回手机相册')+'</section>'
@@ -718,16 +744,18 @@ function galleryPage() {
   if(!filters.some(([id])=>id===photoFilter)) photoFilter=''
   const videoCount=album.kinds.filter(t=>t==='视频').length
   if (!months.includes(photoMonth)) photoMonth=''
-  return head+`<p class="sub">整个备份库 · ${num(album.items.length-videoCount)} 张照片 · ${num(videoCount)} 个视频 · ${num(album.items.filter(r=>r[3]).length)} 张有拍摄时间，其余按修改时间显示。复用 ${num(album.reused||0)} 项索引。首次读取拍摄时间可能较久。</p>
+  return head+`<details class="index-info"><summary>全库 · ${num(album.items.length-videoCount)} 张照片 · ${num(videoCount)} 个视频</summary>
+    <p class="sub">${num(album.items.filter(r=>r[3]).length)} 张有拍摄时间，其余按修改时间显示。复用 ${num(album.reused||0)} 项索引。首次读取拍摄时间可能较久。</p></details>
     ${!album.decoder?'<p class="alert error">当前 Python 缺少 Pillow，无法生成预览。</p>':''}
     ${album.analyzed?`<div class="alert">找到 ${num(album.groups.length)} 组相似照片，跳过 ${num(album.skipped)} 张无法解析的照片。分组仅供人工比对。${button('showSimilar','查看分组','link')}</div>`:''}
-    ${shelf}${studioBar()}${aiSummary()}
+    ${shelf}${!album.canCollect||album.collectionError||group||addingTo()?studioBar():''}${aiSummary()}
     <div class="timeline" aria-label="按月浏览">${months.map((m,i)=>`<button class="secondary" aria-pressed="${photoMonth===m}" data-act="timeline" data-i="${i}">${esc(m)} <small>${num(counts.get(m))}</small></button>`).join('')}</div>
     <div class="searchbar space">
     ${selectList('photoFilter','智能相册',filters,photoFilter)}
     <input id="photoQ" type="search" aria-label="搜索相册" placeholder="文件名、目录、标签或备注" value="${esc(photoQ)}">
     ${selectList('photoMonth','筛选月份',[['','全部月份'],...months.map(m=>[m,m])],photoMonth)}
-    ${selectList('photoOrder','照片排序',[['new','最新在前'],['old','最早在前'],['big','最大在前']],photoOrder)}</div>
+    ${selectList('photoOrder','照片排序',[['new','最新在前'],['old','最早在前'],['big','最大在前']],photoOrder)}
+    <div id="browseMode"></div></div>
     <div id="photos"></div></section>`
 }
 function highlightMonth(){
@@ -754,7 +782,8 @@ function drawPhotos() {
     ?empty('已全部加入','当前备份中的照片和视频已全部在这个相册里。')
     :empty('没有匹配的照片','尝试更换月份或清空搜索条件。')
   const top=`<div class="actions">${button('virtualMode',virtual?'切换分页':'连续滚动','link')}<small>${virtual?'连续浏览':'每页 30 项'}</small></div>`
-  $('#photos').innerHTML=top+`${canPick?'<div class="between" id="selectionBar"></div>':''}${photoRows.length||currentCollection()?.rows.length===0?'':emptyResult}<div class="photo-grid">`+
+  $('#browseMode').innerHTML=top
+  $('#photos').innerHTML=`${canPick?'<div class="between" id="selectionBar"></div>':''}${photoRows.length||currentCollection()?.rows.length===0?'':emptyResult}<div class="photo-grid">`+
     page.map(tile).join('')+'</div>'+(virtual?'':paging(photoStart,photoRows.length,30).replace('data-act="prev"','data-act="photoPrev"').replace('data-act="next"','data-act="photoNext"'))
   function tile(i,k){
       const [name,n,stamp]=album.items[i]
@@ -906,7 +935,7 @@ async function checkRelease(manual){
 }
 function settingsPage(){
   const s=state
-  return `<div class="tool-grid"><section class="panel"><h2>外观与窗口</h2>
+  return `<div class="tool-grid settings"><section class="panel"><h2>外观与窗口</h2>
     ${toolRow('photo','界面主题','所选主题会保存在本机。',selectList('theme','界面主题',[['system','跟随系统'],['light','浅色'],['dark','深色']],s.theme))}
     <label class="pick"><input id="standalone" type="checkbox" ${s.standalone?'checked':''}>优先使用 WebView2 原生窗口</label>
     <p class="sub">下次启动时生效。原生窗口不可用时改用默认浏览器。</p>
@@ -919,11 +948,11 @@ function settingsPage(){
     ${toolRow('clock','自动备份',s.automatic?'已开启':'已关闭',button('autoSettings','计划与提醒','secondary','',disabled()))}
     ${toolRow('speed','传输与通知',s.limit?s.limit+' MB/s':'不限速',button('prefs','设置','secondary','',disabled()))}
     ${toolRow('help','首次备份','重新查看三步引导。',button('wizard','查看引导'))}
-    </section><section class="panel"><h2>Backup v${esc(s.version)}</h2>
+    </section><section class="panel about"><div><h2>Backup v${esc(s.version)}</h2>
     ${toolRow('menu','语言 / Language','',selectList('language','Language',[['zh','简体中文'],['en','English']],s.language))}
-    <label class="pick"><input type="checkbox" id="updates" ${s.updates?'checked':''}>启动时通过 GitHub 检查更新</label>
+    </div><div><label class="pick"><input type="checkbox" id="updates" ${s.updates?'checked':''}>启动时通过 GitHub 检查更新</label>
     <div class="actions">${button('checkUpdate','检查更新','secondary','refresh')}${button('diagnostics','导出诊断报告')}</div>
-    <p class="sub">仅在本地导出系统版本、连接状态和任务计数，不含路径、序列号或日志正文。</p></section></div>`
+    <p class="sub">仅在本地导出系统版本、连接状态和任务计数，不含路径、序列号或日志正文。</p></div></section></div>`
 }
 document.addEventListener('change',async e=>{
   const el=e.target
@@ -967,18 +996,45 @@ function manualBackup(preview,confirm) {
   close()
   return start('backup',{preview,confirm,safety:confirm,shutdown:false,relay:fanRequest(preview)})
 }
+let toolQuery=''
+function filterTools(){
+  const input=$('#toolQuery')
+  if(!input) return
+  toolQuery=input.value
+  const term=toolQuery.trim().toLocaleLowerCase()
+  const grid=$('#toolGrid')
+  let total=0
+  for(const section of grid.children){
+    const group=section.querySelector('h2').textContent.toLocaleLowerCase()
+    let matches=0
+    for(const row of section.querySelectorAll('.toolsRow')){
+      row.hidden=!group.includes(term)&&!row.textContent.toLocaleLowerCase().includes(term)
+      if(!row.hidden) matches++
+    }
+    total+=matches
+    section.hidden=!matches
+  }
+  grid.hidden=!total
+  grid.classList.toggle('filtered',!!term)
+  $('#toolEmpty').hidden=!!total
+  $('#toolCount').textContent=state.language==='en'?total+' tools':total+' 项工具'
+}
 function tools() {
   const s = state
   const h = s.health
-  return `<div class="tool-grid">
+  return `<div class="searchbar tool-search">${icon('search')}
+    <input type="search" id="toolQuery" aria-label="搜索备份工具" placeholder="${s.language==='en'?'Search tools':'搜索工具名称或用途，例如「同步」「校验」'}" value="${esc(toolQuery)}">
+    <small role="status" id="toolCount"></small></div>
+    <section class="panel" hidden id="toolEmpty">${empty('没有匹配的工具','请尝试其他关键词。')}${button('clearTools','查看全部工具','secondary')}</section>
+    <div id="toolGrid" class="tool-grid">
 <section class="panel"><h2>检查与修复</h2>
- ${toolRow('clock','分发队列','查看离线目标，使用暂存或来源补齐。',button('replicaQueue','查看队列','secondary','',disabled()))}
- ${toolRow('drive','多盘同步中心','管理备份组，复用已校验的副本记录。',button('replicaOpen','管理副本','primary','',disabled()))}
  ${toolRow('drive','硬盘健康 · '+esc(s.drive),h?h.model+' · '+(h.temperature==null?'温度未知':h.temperature+' °C')+' · '+(h.risk?'有风险记录':'查看详细数据'):'读取物理磁盘、SMART、温度与 Windows 异常记录。',button('health','健康详情','secondary','',disabled()))}
  ${toolRow('shield','原图完整性检查与修复','定位异常文件，可从原手机修复。',button('auditPanel',s.audit?'查看检查报告':'检查原图','primary','',disabled()))}
  ${toolRow('photo','媒体遗漏检查','查找未选目录，核对后批量加入备份。',button(s.omissions?'omissionReport':'omissions',s.omissions?'查看扫描结果':'扫描遗漏','secondary','',disabled()))}
  ${toolRow('shield', '校验所有备份', '回读当前原图与旧版归档并比对 SHA-256。可离线运行，不含回收区。', button('verify', '全部校验', 'secondary', '', state.packs.length ? disabled() : 'disabled'))}
+ ${rescueTool()}
 </section>
+${libraryTools(true)}
 <section class="panel"><h2>整理相册</h2>
  ${toolRow('chart','空间释放助手','只读核对原件，支持双盘检查。',button('spaceOptions','检查空间','secondary','',disabled()))}
  ${toolRow('search','重复文件检查','按内容分组，不删除手机文件。',button(s.duplicates?'duplicateReport':'duplicates',s.duplicates?'查看重复组':'检查重复文件','secondary','',disabled()))}
@@ -992,7 +1048,7 @@ function tools() {
  ${toolRow('speed', '照片传输测速', '抽样测量手机读取、USB 传输和硬盘写入。测试文件不会计入备份。', button('test', '开始测速', 'secondary', '', disabled() || (!state.paused ? '' : 'disabled')))}
  ${toolRow('clock','任务日志','查看任务耗时、异常、断线和关机记录。',button('tasks','查看日志'))}
 </section>
-${libraryTools()}</div>`
+</div>`
 }
 let dashboard, chartKey='types', chartSource='phone'
 const selectList=(id,label,values,value)=>`<select aria-label="${label}" id="${id}">${values.map(([k,v])=>`<option value="${k}" ${k===value?'selected':''}>${v}</option>`).join('')}</select>`
@@ -1004,14 +1060,27 @@ function statsPage() {
   if (!r) return head+`<p class="space">${state.busy?'正在读取目录…':'刷新统计可查看当前备份，连接手机后还可查看所选目录的备份覆盖率。'}</p></section>`
   const p=r.phone, d=r.local
   const source=p && chartSource==='phone'?p:d
-  const rate=p?.count?(100*(p.count-r.pending)/p.count).toFixed(2):null
+  const rate=p?.count?100*(p.count-r.pending)/p.count:null
+  const percent=rate===null?'':rate<100&&rate>99.99?'>99.99':rate>0&&rate<0.01?'<0.01':String(+rate.toFixed(2))
   const cards=[['手机所选目录',p?size(p.size):'未连接',p?num(p.count)+' 个文件':'当前显示本地统计'],
     ['当前备份',size(d.size),num(d.count)+' 个文件'],['重复数据',size(r.duplicates),num(r.extra)+' 份额外副本'],['回收区',size(r.trash),num(r.trashCount)+' 个版本']]
   const bars=source.groups[chartKey]
   const graph=bars.length?bars.slice(0,12).map(([name,count,bytes])=>`<div class="stat-bar"><div class="between"><b class="grow">${esc(name)}</b><small>${(100*bytes/(source.size||1)).toFixed(1)}% · ${num(count)} 项 · ${size(bytes)}</small></div><progress aria-label="${esc(name)}占用空间" value="${bytes}" max="${source.size||1}"></progress></div>`).join(''):'<p>没有可显示的文件。</p>'
   return head+`<div class="stat-cards">${cards.map(([k,v,n])=>`<div><span>${icon(({'手机所选目录':'phone','当前备份':'drive','重复数据':'photo','回收区':'archive'})[k])}${k}</span><strong>${v}</strong><small>${n}</small></div>`).join('')}</div>
-    ${rate!==null?`<div class="between"><b>按文件数覆盖 ${rate}%</b><span>待备份 ${num(r.pending)} 项 · ${size(r.pendingBytes)}</span></div><progress aria-label="已备份文件占比" value="${p.count-r.pending}" max="${p.count}"></progress>`:''}
-    <p class="sub">覆盖率按路径、大小和修改时间估算，未重新核对内容。当前备份含历史保留项，重复量来自本地索引。${num(r.abnormal)} 项本地异常未计入。</p>
+    <div class="coverage">
+      ${rate===null?'':`<div class="coverage-ring" role="img" aria-label="按文件数估算覆盖率 ${esc(percent)}%">
+        <svg viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="44"/>
+          <circle cx="50" cy="50" r="44" pathLength="100" stroke-dasharray="${rate} 100"/></svg>
+        <strong>${esc(percent)}%</strong>
+      </div>`}
+      <div class="grow">
+        ${rate!==null?`<h3>预计已覆盖 ${num(p.count-r.pending)} / ${num(p.count)} 个文件</h3>
+          <p class="sub">按路径、大小和修改时间估算，未重新校验内容。</p>`:
+          `<h3>${p?'所选目录暂无文件':'当前为本地统计'}</h3><p class="sub">连接手机并刷新统计后可查看所选目录的备份覆盖率。</p>`}
+        <p class="sub">当前备份含历史保留项，重复量来自本地索引。${r.abnormal?'<b class="issue">未计入 '+num(r.abnormal)+' 项本地异常。</b>':''}</p>
+      </div>
+      ${rate===null?'':`<div class="pending-summary"><small>待备份</small><b>${num(r.pending)} 项 · ${size(r.pendingBytes)}</b></div>`}
+    </div>
     <div class="stat-dates"><span>最近成功备份　${state.activity.backup?when(state.activity.backup):esc(r.last?date(r.last):'暂无记录')}</span><span>最近全面检查　${when(state.activity.audit)}</span></div>
     <div class="actions">${button('autoSettings','自动备份与提醒','link','clock',disabled())}${state.space?button('spaceReport','查看空间报告','link','more',disabled()):''}</div></section>
     <section class="panel"><div class="headline"><h2>空间分布</h2><div class="actions">
@@ -1359,7 +1428,7 @@ async function changeList(confirm) {
   if (state.preview?.id !== p.id) return
   const mirror = p.mode === 'mirror'
   showDialog(mirror ? '核对镜像变更' : '电脑上的备份变更',
-    `<p>${mirror ? `${diff.files.length ? num(diff.files.length)+' 个文件将按原目录移入回收区。' : '没有文件需要移入回收区。'}仅清理已空的目录，手机上的文件不会被删除。`
+    `<p class="${mirror?'alert warning':''}">${mirror ? `${diff.files.length ? num(diff.files.length)+' 个文件将按原目录移入回收区。' : '没有文件需要移入回收区。'}仅清理已空的目录，手机上的文件不会被删除。`
        : '手机上已没有下列文件，电脑副本将继续保留。'}</p>
      ${diff.files.length || diff.folders.length ? `<pre class="diff-paths">${diff.files.map(esc).join('\n')}${diff.folders.length ? (diff.files.length ? '\n\n' : '') + '空目录\n' + diff.folders.map(esc).join('\n') : ''}</pre>` : ''}
      ${diff.renames.length ? `<p>以下原图直接移动或改名，旧路径不再保留，无需移入回收区。</p><pre class="diff-paths">${diff.renames.map(pair=>pair.map(esc).join(' → ')).join('\n')}</pre>` : ''}
@@ -1448,6 +1517,25 @@ function updateSelection() {
   for (const el of document.querySelectorAll('[data-act=libRecover],[data-act=libDelete]')) el.disabled=!selected.size
 }
 async function handle(act, i) {
+  if(act==='galleryTools'){
+    showGalleryTools=!showGalleryTools
+    $('[data-act=galleryTools]').setAttribute('aria-expanded',String(showGalleryTools))
+    return
+  }
+  if(act==='findRoot'){
+    const root=searchRoots()[i]
+    if(root){
+      $('#query').value=root+'/'
+      $('#find').requestSubmit()
+    }
+    return
+  }
+  if(act==='clearTools'){
+    $('#toolQuery').value=''
+    filterTools()
+    $('#toolQuery').focus()
+    return
+  }
   if(act.startsWith('rt'))return rtHandle(act,i)
   if(act.startsWith('replica'))return replicaAction(act,i)
   if (Object.hasOwn(title, act)) {
@@ -1890,6 +1978,7 @@ async function handle(act, i) {
   }
 }
 document.addEventListener('input', (e) => {
+  if (e.target.id==='toolQuery') filterTools()
   if (e.target.id==='libQuery') filterLibrary()
   if (e.target.id==='detailQuery' || e.target.id==='detailType') displayItems()
   if (e.target.id === 'pcPath') {

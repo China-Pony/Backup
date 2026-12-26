@@ -1,6 +1,14 @@
 'use strict'
 // Translate UI strings only. File rows, paths, user inputs and report bodies stay verbatim.
 const enLabels={
+ '确认后才会移入回收区。逐个核对文件可能较久，手机和未选目录不受影响。':'Review before moving extra copies. File checks may take time. Your phone and unselected folders are unaffected.',
+ '图库工具':'Gallery tools','当前备份库':'Current library','已收录文件':'Indexed files','文件大小':'File size','统计不含旧版 TAR 归档。':'Excludes legacy TAR archives.',
+ '按目录名查找':'Search by folder name','没有匹配的文件':'No matching files','试试部分文件名，或从回收区查找移出的版本。':'Try a shorter name or check the recycle bin.',
+ '原图增量同步':'Incremental file sync','仅手动执行':'Manual only','检查与修复':'Check & repair','多盘同步与副本':'Multi-drive sync & copies',
+ '没有匹配的工具':'No matching tools','请尝试其他关键词。':'Try another search.','查看全部工具':'Show all tools',
+ '按路径、大小和修改时间估算，未重新校验内容。':'Estimate based on path, size and modified time. Contents have not been rechecked.',
+ '当前为本地统计':'Local statistics','当前备份含历史保留项，重复量来自本地索引。':'Includes retained files. Duplicate sizes are based on the local index.',
+ '所选目录暂无文件':'The selected folders are empty','连接手机并刷新统计后可查看所选目录的备份覆盖率。':'Connect the phone and refresh for a coverage estimate.',
  '本地智能相册':'Smart albums','多盘同步中心':'Multi-drive sync','冗余报告':'Redundancy report','相册整理':'Album organization',
  '查找首页':'Search','相册':'Album','检查结果':'Check results','查看恢复结果':'View restore results','上次恢复':'Last restore',
  '返回相册详情':'Back to album details','查看备份预览':'View backup preview',
@@ -20,7 +28,7 @@ const enLabels={
  '勾选此项':'Select item','已勾选':'Selected','适应窗口':'Fit','滚轮或双击缩放，拖动查看细节':'Scroll or double-click to zoom. Drag to pan.',
  '导出整个相册':'Export entire album','选择相册导出位置':'Choose export location','预览导出':'Preview export',
  '保留手机目录结构':'Keep phone folders','确认导出整个相册':'Confirm album export','导出相册':'Export album',
- '点击缩略图放大查看，勾选角标加入相册。只记录引用，原件保留在备份中。':'Click a thumbnail to inspect. Tick items to organize them by reference. Originals stay in the backup.',
+ '点击放大，勾选后加入相册。仅记录引用，不改动原件。':'Click a thumbnail to inspect. Tick items to organize them by reference. Originals stay in the backup.',
  '仅修改本机相册索引，备份原件和已导出的文件不受影响。':'Only the local album index changes. Originals and earlier exports stay intact.',
  '永久清理回收区':'Permanently delete selected files','确认永久删除':'Delete permanently',
  '大批量移除，请核实手机目录均可访问。我已核对清单。':'Large removal. I checked that the phone folders are accessible and reviewed the list.',
@@ -56,8 +64,8 @@ const enLabels={
  '完整性校验':'Verification','写入后回读校验':'Read back after writing','逐文件核对手机原件':'Compare with phone',
  '自动备份与提醒':'Automatic backup & reminders','可单独开启备份提醒':'Reminders are optional',
  '已关闭':'Off','已开启':'On','备份模式':'Backup mode','当前备份':'Current files','回收区':'Recycle bin',
- '只增不删':'Keep deleted files','镜像模式':'Mirror','只传新增和修改的文件，保留手机已删的原图。':'Copy new and changed files. Keep local copies after deletion on the phone.',
- '同步所选目录，确认后将多余副本移入回收区。':'Sync selected folders. Review before moving extra copies to the recycle bin.',
+ '只增不删':'Keep deleted files','镜像模式':'Mirror','传输新增和修改项，保留手机已删的原图。':'Copy new and changed files. Keep local copies after deletion on the phone.',
+ '同步所选目录，多余副本移入回收区。':'Sync selected folders. Review before moving extra copies to the recycle bin.',
  '原图按手机目录保存，可直接打开。同名文件更新前，旧版本移入回收区。':'Originals keep their folder structure. Previous versions move to the recycle bin.',
  '最近备份':'Recent backups','全部记录':'All backups','暂无备份记录':'No backups yet',
  '完成首次备份后，这里会显示已保存原图的批次。':'Your backups will appear here.',
@@ -111,11 +119,13 @@ function setLanguage(language) {
   function translate(node){
     if(node.nodeType===3){
       const t=node.data.trim()
-      if(!t||!node.parentElement||node.parentElement.closest('pre,textarea,.photo-path,.album-name,.photo-grid,.folderRow,.path-pair,#detailRows,#libRows,#exif,.entry .grow,option:not([value])')) return
+      if(!t||!node.parentElement||node.parentElement.closest('pre,textarea,.photo-path,.quick-roots button,.album-name,.photo-grid,.folderRow,.path-pair,#detailRows,#libRows,#exif,.entry .grow,option:not([value])')) return
       const match=enLabels[t]||t
         .replace(/^即将永久删除 (\d+) 个回收区文件，不经过 Windows 回收站。请先核对路径和版本。$/,'Permanently delete $1 selected files? Windows Recycle Bin will be bypassed. Review each path and version.')
         .replace(/^([\d,]+) 个文件将按原目录移入回收区。仅清理已空的目录，手机上的文件不会被删除。$/,'Move $1 files to the backup recycle bin. Only empty folders are removed. Phone files stay intact.')
         .replace(/^回收区位于 (.*)，不会自动清空。$/,'Recycle bin (no automatic cleanup) · $1')
+        .replace(/^预计已覆盖 ([\d,]+) \/ ([\d,]+) 个文件$/,'Estimated coverage · $1 / $2 files')
+        .replace(/^全库 · ([\d,]+) 张照片 · ([\d,]+) 个视频$/,'Library · $1 photos · $2 videos')
         .replace(/^手机目录 · (\d+) 个$/,'Phone folders · $1').replace(/^保存位置 · /,'Destination · ')
       if(typeof match==='string'&&match!==t) node.data=node.data.replace(t,match)
     }else if(node.nodeType===1){

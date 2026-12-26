@@ -12,7 +12,7 @@ async function check() {
     page.setDefaultTimeout(8000)
     await page.goto(process.env.TEST_URL)
     const shot = name=>page.screenshot({
-      path:path.join(process.env.UI_SCREENSHOTS,name+'.png'),fullPage:true
+      path:path.join(process.env.UI_SCREENSHOTS,name+'.png'),fullPage:true,animations:'disabled'
     })
     const click = act=>page.locator('[data-act="'+act+'"]:visible').first().click()
     const layout = async label=>{
@@ -58,7 +58,36 @@ async function check() {
         if(view==='gallery') await page.waitForFunction(()=>document.querySelector('.photo-box') &&
           ![...document.querySelectorAll('.photo-box')].some(el=>el.textContent==='加载中'))
         await layout(width+view)
-        if(width===1440 || (width===375 && view==='home')) await shot(view+width)
+        if(width===1440 || ([375,1024].includes(width) && ['gallery','home','stats'].includes(view))) await shot(view+width)
+        if(view==='home'){
+          assert.equal(await page.locator('.totals strong').first().textContent(),'36')
+          if(width>=1024) assert.ok(await page.locator('#disk').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight))
+        }
+        if(view==='gallery'){
+          const tile=await page.locator('.photo-box').first().boundingBox()
+          assert.ok(tile.y<(width===1440?520:720),'First row at '+width+'px starts at '+tile.y)
+          if(width<=990){
+            assert.equal(await page.locator('#galleryActions').isVisible(),false)
+            await click('galleryTools')
+            assert.equal(await page.locator('#galleryActions').isVisible(),true)
+            await layout(width+' gallery tools')
+            await click('galleryTools')
+          }
+        }
+        if(view==='stats'){
+          assert.match(await page.locator('.coverage-ring').getAttribute('aria-label'),/估算覆盖率/)
+        }
+        if(view==='tools'){
+          await page.fill('#toolQuery','同步')
+          await page.locator('#toolGrid [data-act=replicaOpen]:visible').waitFor()
+          assert.equal(await page.locator('#toolGrid [data-act=health]').isVisible(),false)
+          await layout(width+' filtered tools')
+          await page.fill('#toolQuery','<unknown & 123>')
+          assert.equal(await page.locator('#toolEmpty').isVisible(),true)
+          await click('clearTools')
+          assert.equal(await page.locator('#toolQuery').inputValue(),'')
+          assert.equal(await page.locator('#toolGrid .toolsRow:visible').count(),19)
+        }
         if(width===375) for (const act of modals[view]||[]) {
           await click(act)
           await page.locator('dialog[open]').waitFor()
@@ -122,6 +151,14 @@ async function check() {
     assert.equal(await page.evaluate(()=>state.preview.new),1)
     await page.locator('[data-nav=tools]').click()
     await click('search')
+    await click('findRoot')
+    await page.locator('[data-act=restore]').first().waitFor()
+    assert.equal(await page.inputValue('#query'),'DCIM/')
+    await backTo('查找首页')
+    await page.fill('#query','没有这种图片名字.jpg')
+    await page.press('#query','Enter')
+    await page.locator('.empty h3').filter({hasText:'没有匹配的文件'}).waitFor()
+    await backTo('查找首页')
     await page.fill('#query','Camera')
     await page.press('#query','Enter')
     await page.locator('[data-act=restore]').first().waitFor()
@@ -426,6 +463,19 @@ async function check() {
     await page.selectOption('#theme','dark')
     await page.locator('html.dark').waitFor()
     await layout('dark theme')
+    for (const view of ['home','tools','gallery','settings']) {
+      await page.locator('[data-nav='+view+']').click()
+      if(view==='gallery') await page.locator('.photo-tile').first().waitFor()
+      await layout('dark '+view)
+      await shot('dark-'+view)
+      if(view==='tools'){
+        await click('replicaOpen')
+        await page.locator('#replicaPath').waitFor()
+        await layout('dark multi-drive')
+        await shot('dark-sync')
+        await up()
+      }
+    }
     await click('wizard')
     await page.locator('dialog [data-act=wizard]').last().click()
     await page.locator('dialog [data-act=choose]').click()

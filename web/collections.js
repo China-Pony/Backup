@@ -52,7 +52,7 @@ function collectionShelf(){
   </section>`
   return `<section class="shelf">
     <div class="headline"><h3>我的相册</h3>
-    <div class="actions">${button('newCollection','新建相册','secondary','folder')}</div></div>
+    <div class="actions">${studioBar()}${button('newCollection','新建相册','primary','folder')}</div></div>
     <div class="album-tabs">
     ${button('collectionTab',`全部原件 <small>${num(album.items.length)}</small>`,'secondary','photo',`data-i="-1" aria-pressed="${!active}"`)}
     ${album.collections.map((item,i)=>button('collectionTab',`<span class="album-name">${esc(item.title)}</span> <small>${num(item.rows.length+item.missing.length)}</small>`,'secondary','',`data-i="${i}" aria-pressed="${item===active}" title="${esc(item.title)}"`)).join('')}
@@ -62,7 +62,7 @@ function collectionShelf(){
       ${button('exportCollection','导出整个相册','primary','down',active.rows.length&&!active.missing.length?'':'disabled')}</div></div>
       ${active.missing.length?`<div class="alert error"><span class="grow">${num(active.missing.length)} 个原件缺失、已变化或无法唯一定位，暂不能整册导出。</span>${button('missingMembers','检查引用')}</div>`:''}
       ${!active.rows.length?'<p class="sub">点击「添加照片和视频」，从当前备份中挑选。</p>':''}`
-      :'<p class="sub">点击缩略图放大查看，勾选角标加入相册。只记录引用，原件保留在备份中。</p>'}
+      :'<p class="sub">点击放大，勾选后加入相册。仅记录引用，不改动原件。</p>'}
   </section>`
 }
 function selectionBar(){

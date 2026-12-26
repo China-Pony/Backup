@@ -18,6 +18,8 @@ USB 或无线连接，按原目录保存照片和视频。<br>下次连接，只
 
 ![Backup 备份概览，可选择手机目录、电脑保存位置、校验方式和备份模式](docs/images/overview.png)
 
+[查看深色主题](docs/images/overview-dark.png) · [界面与操作说明](使用说明.md#快速定位)
+
 [查看 v2.0.1 数据安全审查、修复记录与升级建议](docs/data-integrity-review.md)
 
 ## 第一次备份
