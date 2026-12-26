@@ -124,9 +124,11 @@ async function mobileAction(act,i){
   }
   const g=album.mobile.groups[i]
   if(act==='mobileDiff'){
+    const source=$('[data-act=mobileDiff]')
     const result=await call('mobileChanges',{id:album.id,index:i})
+    if(!source?.isConnected||!$('dialog').open)return
     showDialog('媒体差异 · '+esc(g.label),'<p class="sub">依据当前索引对比。扫描后可核对全部文件及实际操作。</p>'+itemTable(result.items)+
-      '<div class="actions">'+button('close','关闭')+'</div>')
+      '<div class="actions">'+button('dialogUp','返回相册详情')+'</div>','[data-act=mobileDiff]')
     displayItems()
     return
   }
@@ -134,6 +136,7 @@ async function mobileAction(act,i){
   if(act==='mobileBrowse'){
     if(!g.rows.length)return mobileInfo(g,i)
     close()
+    clearGalleryTrail()
     collectionId=addingId=photoQ=photoMonth=''
     aiResult=null
     mobileScope=mobileKey(g)

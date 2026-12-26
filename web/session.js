@@ -132,3 +132,218 @@ function observeWindow(){
   for(const event of ['input','click','change','scroll'])
     document.addEventListener(event,()=>queueMicrotask(()=>storePage()),event==='scroll')
 }
+
+// Only keep transient UI state. Back must never replay an action or re-submit a plan.
+const pageTrail=[]
+let dialogTrail=[], hiddenPreview='', galleryBase, addOrigin, resultOrigin
+
+function positionHere(){
+  const active=document.activeElement
+  return {top:window.scrollY,grid:$('#virtualPane')?.scrollTop||0,
+    tabs:$('.album-tabs')?.scrollLeft||0,months:$('.timeline')?.scrollLeft||0,
+    action:active?.dataset.act,index:active?.dataset.i}
+}
+function restorePosition(pos){
+  if($('#virtualPane'))$('#virtualPane').scrollTop=pos.grid
+  if($('.album-tabs'))$('.album-tabs').scrollLeft=pos.tabs
+  if($('.timeline'))$('.timeline').scrollLeft=pos.months
+  window.scrollTo(0,pos.top)
+  const el=pos.action&&[...document.querySelectorAll('main [data-act]')].find(
+    x=>x.dataset.act===pos.action&&x.dataset.i===pos.index)
+  ;(el||$('#page')).focus({preventScroll:true})
+}
+function rememberPage(next,menu){
+  if(menu)pageTrail.length=0
+  else if(next!==view){
+    pageTrail.push({view,pos:positionHere(),scope:view==='gallery'?mobileScope:'',search:$('#query')?.value})
+    if(pageTrail.length>10)pageTrail.shift()
+  }
+}
+function clearGalleryTrail(){
+  galleryBase=addOrigin=resultOrigin=null
+}
+function clearNavigation(){
+  pageTrail.length=0
+  dialogTrail=[]
+  clearGalleryTrail()
+  hiddenPreview=''
+  wanted=null
+}
+function galleryOrigin(){
+  return {id:album.id,collectionId,addingId,mobileScope,photoQ,photoMonth,photoFilter,
+    photoOrder,photoStart,virtualMode,pos:positionHere(),picks:[...picked]}
+}
+function returnGallery(origin,id='',keepPicks=false){
+  if(!origin||!album||origin.id!==album.id||album.id!==state.album){
+    if(album&&album.id===state.album)switchCollection(id)
+    return
+  }
+  clearTimeout(photoTimeout)
+  if(!keepPicks){
+    if(draftTimer)saveDraft()
+    resetPicked()
+    for(const i of origin.picks){
+      picked.add(i)
+      pickedBytes+=album.items[i][1]
+    }
+  }
+  ;({collectionId,addingId,mobileScope,photoQ,photoMonth,photoFilter,photoOrder,photoStart,virtualMode}=origin)
+  if(!currentCollection())collectionId=''
+  if(!addingTo())addingId=''
+  aiResult=null
+  revision=''
+  paint()
+  restorePosition(origin.pos)
+  storePage()
+}
+function leaveAdd(){
+  const origin=addOrigin
+  addOrigin=null
+  returnGallery(origin,addingId)
+}
+function leaveAnalysis(){
+  const origin=resultOrigin
+  resultOrigin=null
+  aiResult=null
+  returnGallery(origin,'',origin&&!origin.mobileScope&&!origin.collectionId&&!origin.addingId)
+}
+function pageReturn(){
+  if(view==='gallery'&&album&&state.album===album.id&&!state.busy){
+    if(aiResult)return ['本地智能相册',()=>{
+      const search=aiResult.search
+      leaveAnalysis()
+      return visionPanel(search)
+    }]
+    if(addingTo())return ['相册',leaveAdd]
+    if(currentCollection())return ['全部原件',()=>{
+      const origin=galleryBase
+      clearGalleryTrail()
+      returnGallery(origin)
+    }]
+    if(!mobileScope&&(photoFilter||photoMonth||photoQ))return ['全部原件',()=>{
+      photoFilter=photoMonth=photoQ=''
+      photoStart=0
+      revision=''
+      paint()
+      window.scrollTo(0,0)
+    }]
+    if(mobileScope&&pageTrail.at(-1)?.view!=='mobile')return [title.mobile,()=>go('mobile',true)]
+  }
+  if(view==='search'&&results)return ['查找首页',()=>{
+    query=''
+    offset=0
+    results=null
+    $('#query').value=''
+    revision=''
+    paint()
+    $('#query').focus()
+  }]
+  if(view==='home'&&state.preview&&!state.busy&&hiddenPreview!==state.preview.id){
+    if(!state.preview.mobile)return [title.home,()=>togglePreview(false)]
+    if(pageTrail.at(-1)?.view!=='mobile')return [title.mobile,()=>go('mobile',true)]
+  }
+  if(view==='returnPhone'&&!state.busy){
+    if(rtReport&&state.returnScan===rtReport.id&&rtFilter.mode==='selected')
+      return ['检查结果',()=>rtChangeMode(rtPrevious)]
+    if(state.returnResult&&state.returnResult!==rtHidden)return [title.returnPhone,()=>rtShowReceipt(false)]
+  }
+  const last=pageTrail.at(-1)
+  if(last)return [title[last.view],()=>{
+    pageTrail.pop()
+    openMenu(false)
+    restorePage=null
+    view=last.view
+    mobileScope=last.scope
+    revision=''
+    paint()
+    if(last.search!=null&&$('#query'))$('#query').value=last.search
+    restorePosition(last.pos)
+    storePage()
+  }]
+}
+function togglePreview(show){
+  hiddenPreview=show?'':state.preview.id
+  revision=''
+  paint()
+  window.scrollTo(0,0)
+}
+function drawPageBack(){
+  const el=$('#pageBack'), target=pageReturn()
+  el.hidden=!target
+  if(!target)return
+  const name=target[0]
+  const label=state.language==='en'?'Back to '+(enLabels[name]||name):'返回'+name
+  if(el.textContent!==label)el.innerHTML=icon('back')+esc(label)
+}
+
+// A child keeps its parent's actual controls, not HTML copied from their initial values.
+// Only explicitly designated, non-confirmation panels may be parents.
+function captureDialog(){
+  const body=$('#dialogBody')
+  const frame={view,location:state.locationId,heading:$('#dialog-title').textContent,
+    nodes:[...body.childNodes],focus:document.activeElement,top:$('dialog').scrollTop,
+    scroll:[...body.querySelectorAll('[id],.lib-tabs,.searchbar')].filter(e=>e.scrollTop||e.scrollLeft)
+      .map(e=>[e,e.scrollTop,e.scrollLeft])}
+  if($('#library'))frame.library={library,libRows,libPage,selected:new Set(selected)}
+  if($('#vaultPath')&&!$('#vaultPassword'))frame.vault=true
+  if($('#pcPicker'))frame.pc={pcFolder,pcDrives,comparing}
+  if($('#visionPanel,#collectionTree,[data-act=mobileDiff]'))frame.album=state.album
+  return frame
+}
+function dialogBackLabel(){
+  const name=dialogTrail.at(-1)?.heading||title[view]
+  const el=$('[data-act=dialogBack]')
+  if(!el)return
+  el.title=state.language==='en'?'Back to '+(enLabels[name]||name):'返回'+name
+  el.setAttribute('aria-label',el.title)
+}
+function backDialog(){
+  const frame=dialogTrail.pop()
+  if(!frame)return close()
+  if(frame.view!==view||frame.location!==state.locationId||
+      frame.album&&state.album!==frame.album||
+      frame.library&&frame.library.library.id!==state.versions){
+    close()
+    return toast('内容已变化，请重新打开。')
+  }
+  if($('#pcPicker'))pcRequest++
+  if($('#picker')){browsing++;loading=false}
+  if($('.version-image')){URL.revokeObjectURL(imageUrl);imageUrl=null}
+  if($('[data-act=replicaAlbumCommit]'))manualPlan=null
+  if($('#collectionExport'))exportPreview=null
+  if(frame.library)({library,libRows,libPage,selected}=frame.library)
+  if(frame.vault)vaultSelection=null
+  if(frame.pc)({pcFolder,pcDrives,comparing}=frame.pc)
+  $('#dialogBody').replaceChildren(...frame.nodes)
+  dialogBackLabel()
+  $('dialog').scrollTop=frame.top
+  for(const [el,top,left] of frame.scroll){el.scrollTop=top;el.scrollLeft=left}
+  const focus=frame.focus?.isConnected&&!frame.focus.disabled?frame.focus:$('#dialog-title')
+  focus.focus({preventScroll:true})
+}
+async function reportFromDialog(kind,open,params){
+  const back=[...dialogTrail,captureDialog()]
+  const source=back.at(-1)
+  close()
+  return runReport(kind,async()=>{
+    if(source.view!==view||source.location!==state.locationId)return
+    await open()
+    if(!$('dialog').open||source.view!==view||source.location!==state.locationId)return
+    dialogTrail=back
+    dialogBackLabel()
+  },params)
+}
+document.addEventListener('keydown',e=>{
+  if(e.defaultPrevented||e.isComposing)return
+  const dialog=$('dialog')
+  if(e.altKey&&e.key==='ArrowLeft'&&!e.ctrlKey&&!e.shiftKey&&!e.metaKey){
+    if(dialog.open){e.preventDefault();backDialog()}
+    else{
+      const target=pageReturn()
+      if(target){e.preventDefault();$('#pageBack').click()}
+    }
+  }
+})
+document.querySelector('dialog').addEventListener('cancel',e=>{
+  if(dialogTrail.length){e.preventDefault();backDialog()}
+})

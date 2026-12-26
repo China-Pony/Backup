@@ -553,3 +553,25 @@ dialog:has(#rtMedia) h2{overflow-wrap:anywhere}
 @media(max-width:930px){.rt-filters{grid-template-columns:1fr 1fr}.rt-route{gap:12px}.rt-route>.ico{display:none}}
 @media(max-width:540px){#rtGrid{grid-template-columns:1fr 1fr;gap:8px}.rt-meta{padding:7px}.rt-route{display:grid;grid-template-columns:1fr}.rt-tabs button{padding:5px 8px;font-size:12px}.rt-dock{bottom:4px;padding:9px}}
 @media(max-width:355px){.rt-filters,#rtGrid{grid-template-columns:1fr}}
+
+/* The previous level stays reachable over long lists and long dialog bodies. */
+main:has(#pageBack:not([hidden])) :is(#selectionBar,#mobileActions) {top:52px}
+main:has(#pageBack:not([hidden])) #power:not(:empty) {top:46px;z-index:3}
+#pageTrail:has(#pageBack:not([hidden])) {
+  position:sticky;top:0;z-index:4;display:flex;align-items:center;
+  background:var(--bg);margin:-8px 0 8px;padding:6px 0
+}
+.back-link,#pageBack {
+  color:var(--blue);background:var(--tint);min-height:34px;
+  border-radius:9px;padding:0 12px 0 8px;gap:4px;flex-shrink:0;font-size:13px
+}
+.back-link:hover,#pageBack:hover {background:var(--blue);color:white}
+.dark :is(.back-link,#pageBack):hover {background:var(--deep);color:var(--bg)}
+.back-link .ico,#pageBack .ico {width:16px;height:16px;stroke-width:2}
+#dialogBody>.headline {z-index:3}
+#dialog-title {flex:1;min-width:0;overflow-wrap:anywhere;text-wrap:balance}
+@media(max-width:480px){
+  #dialogBody>.headline {gap:8px}
+  #dialogBody>.headline h2 {font-size:16px;line-height:1.4}
+  .back-link {padding:0 9px 0 5px}
+}

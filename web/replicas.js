@@ -54,7 +54,7 @@ function drawSafety(){
    <div class="actions">${Object.values(filters).map((n,i)=>button('replicaFilter',n,Object.keys(filters)[i]===safetyFilter?'primary':'secondary','',`data-i="${i}"`)).join('')}</div>
    <div class="actions">${button('replicaBack','上一页','secondary','',offset?'':'disabled')} 共 ${num(safetyRows.length)} 项 · 第 ${safetyPage+1} 页 ${button('replicaNext','下一页','secondary','',offset+50<safetyRows.length?'':'disabled')}</div>
    ${safetyFilter==='plan'&&r.items.length?`<p>将写入 ${size(r.size)}，替换前保留异常文件。确认将处理所有页。</p>${button('replicaRestore','确认补齐和修复 '+num(r.items.length)+' 项','primary')}`:''}
-   ${safetyRows.slice(offset,offset+50).map(x=>Array.isArray(x)?`<p>${esc(x[0])} · ${esc(x[1])} · ${size(x[2])}</p>`:`<p><strong>${esc(x.path)}</strong> · ${x.count} 份 · ${esc(x.sha)}<br><small>${esc(x.locations)}</small></p>`).join('')}`)
+   ${safetyRows.slice(offset,offset+50).map(x=>Array.isArray(x)?`<p>${esc(x[0])} · ${esc(x[1])} · ${size(x[2])}</p>`:`<p><strong>${esc(x.path)}</strong> · ${x.count} 份 · ${esc(x.sha)}<br><small>${esc(x.locations)}</small></p>`).join('')}`,'#safeCount')
 }
 
 let replicaData
@@ -130,11 +130,13 @@ async function manualAlbums(act){
     return toast('整理记录已更新，原图未改动。')
   }
   const keys=checkedDrives()
+  const source=$('#syncPolicy')
   const undo=act==='replicaAlbumUndo'
   const r=await call('replica',{action:undo?'albumUndo':'albumPreview',keys,policy:$('#syncPolicy').value,draft:$('#syncDraft').checked})
+  if(!source.isConnected||!$('dialog').open)return
   manualPlan={token:r.token,keys}
   showDialog(undo?'撤销整理同步':'核对相册整理',`<p>来源 · ${esc(replicaData.source)}　${undo?'恢复上次同步前的整理记录':esc($('#syncPolicy').selectedOptions[0].text)}</p>
    ${r.targets.map(t=>`<section class="panel"><h3>${esc(t.path)}</h3><p>标记变化 ${t.marks} 项 · 待关联 ${t.missing} 项 ${t.rules?' · 动态规则改变':''}${t.draft?' · 草稿改变':''}</p>${[...t.notes,...t.diffs].map(n=>'<p class="sub">'+esc(n)+'</p>').join('')}</section>`).join('')}
    <p>只写入整理索引和快照，原图保持不变。</p>
-   <div class="actions">${button('close','取消')}${button('replicaAlbumCommit',undo?'确认撤销':'确认同步整理','primary')}</div>`)
+   <div class="actions">${button('dialogUp','取消')}${button('replicaAlbumCommit',undo?'确认撤销':'确认同步整理','primary')}</div>`,'#syncPolicy')
 }

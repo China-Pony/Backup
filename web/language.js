@@ -1,6 +1,10 @@
 'use strict'
 // Translate UI strings only. File rows, paths, user inputs and report bodies stay verbatim.
 const enLabels={
+ '本地智能相册':'Smart albums','多盘同步中心':'Multi-drive sync','冗余报告':'Redundancy report','相册整理':'Album organization',
+ '查找首页':'Search','相册':'Album','检查结果':'Check results','查看恢复结果':'View restore results','上次恢复':'Last restore',
+ '返回相册详情':'Back to album details','查看备份预览':'View backup preview',
+ '已保留本次预览，重新扫描将更新清单。':'Preview saved. Scanning again will update the list.',
  '设备兼容性':'Device compatibility','设备方案':'Device profiles','管理方案':'Manage profiles','检查媒体遗漏':'Check coverage','选择保存位置':'Choose destination','重新检测':'Check again',
  '恢复到手机':'Restore to phone','检查手机':'Check phone','重新检查':'Check again','核对恢复清单':'Review restore','确认恢复到原手机':'Restore to the original phone',
  '手机相册':'Phone albums','手机相册同步中心':'Phone album sync','读取手机相册':'Scan phone albums',

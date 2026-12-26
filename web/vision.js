@@ -9,10 +9,10 @@ const aiNameList=names=>Object.entries(names).map(([k,v])=>[k,esc(v)])
 function aiOptions(){
   return {enabled:$('#aiEnabled').checked,threads:+$('#aiThreads').value,gpu:$('#aiGpu').checked,slow:$('#aiSlow').checked}
 }
-async function visionPanel(){
+async function visionPanel(search){
   const src=album
   const {settings:s,models,names,counts}=await visionCall('status')
-  if(src!==album)return
+  if(src!==album||view!=='gallery')return
   const checkbox=(id,text,on)=>`<label class="label"><input type="checkbox" id="${id}" ${on?'checked':''}>${text}</label>`
   showDialog('本地智能相册',`<section id="visionPanel">
     <p class="sub">只在你启动任务后分析备份照片。识别结果可能有误，供人工筛选。不会删除或修改文件。</p>
@@ -35,6 +35,15 @@ async function visionPanel(){
     <p class="sub">相似组优选需先运行「查找相似照片」。人物按从左到右排列，可在大图的分析详情中命名和纠错。疑似闭眼表示未检测到睁眼特征，也可能受姿势、眼镜影响。</p>
     <div class="actions">${button('aiFind','查看匹配照片','primary')}</div>`:'<p>开启后可分别下载模型，单独选择分析项目。</p>'}
     ${button('aiForget','清空当前图库的分析索引','link')}</section>`)
+  if(search&&$('#aiMode')){
+    $('#aiMode').value=search.mode
+    $('#aiText').value=search.text
+    for(const id of search.persons){
+      const person=document.getElementById('person'+id)
+      if(person){person.checked=true;person.closest('details').open=true}
+    }
+    $('#aiText').focus()
+  }
 }
 async function aiDetail(index){
   const section=$('#aiImage')
@@ -52,7 +61,7 @@ async function aiDetail(index){
 async function aiHandle(act,i){
   const model=Object.keys(visionLabels)[i]
   if(act==='aiPanel')return visionPanel()
-  if(act==='aiReset'){aiResult=null;photoStart=0;revision='';return paint()}
+  if(act==='aiReset')return leaveAnalysis()
   if(act==='aiDetail')return aiDetail(i)
   if(act==='aiRename'||act==='aiMove'){
     const index=+$('#name'+i).closest('.aiPerson').dataset.index
@@ -69,10 +78,11 @@ async function aiHandle(act,i){
   if(act==='aiForget'||act==='aiRemove'){
     const clear=act==='aiForget'
     return showDialog(clear?'清空分析索引':'移除'+visionLabels[model],`<p>${clear?'当前图库的识别文字、人物、手动命名和特征都会清空。其他图库与原件保留。':'所有图库共用此模型，移除后需重新下载。已生成的索引会保留。'}</p>
-    ${button('close','取消')}${button(clear?'aiClear':'aiDelete','确认','danger','','data-i="'+i+'"')}`)
+    ${button('dialogUp','取消')}${button(clear?'aiClear':'aiDelete','确认','danger','','data-i="'+i+'"')}`,'#visionPanel')
   }
   if(act==='aiClear'||act==='aiDelete'){
     await visionCall(act==='aiClear'?'clear':'remove',{model})
+    dialogTrail=[]
     aiResult=null;revision='';paint()
     return visionPanel()
   }
@@ -95,10 +105,13 @@ async function aiHandle(act,i){
     btn.disabled=true
     btn.textContent='查找中…'
     try{
-      const r=await visionCall('search',{text:$('#aiText').value,mode,persons})
+      const search={text:$('#aiText').value,mode,persons}
+      const r=await visionCall('search',search)
       if(!btn.isConnected||!$('dialog').open||src!==album)return
       if(!r.rows.length)return toast('没有匹配结果。请检查是否分析过对应项目，或调整搜索条件。')
-      aiResult={...r,title,rank:new Map(r.rows.map((i,k)=>[i,k]))}
+      if(!aiResult)resultOrigin=galleryOrigin()
+      mobileScope=''
+      aiResult={...r,title,search,rank:new Map(r.rows.map((i,k)=>[i,k]))}
       collectionId=addingId=photoQ=photoFilter=photoMonth=''
       photoStart=0
       revision=''

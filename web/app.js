@@ -158,16 +158,22 @@ function toast(msg) {
   clearTimeout(toastTimer)
   toastTimer = setTimeout(() => (node.hidden = true), 4800)
 }
-function showDialog(heading, body) {
+function showDialog(heading, body, from='') {
+  if (!$('dialog').open) dialogTrail=[]
+  else if(from&&$('#dialogBody').querySelector(from)){
+    dialogTrail.push(captureDialog())
+    if(dialogTrail.length>10)dialogTrail.shift()
+  }
   $('#dialogBody').innerHTML =
-    `<div class="headline"><h2 id="dialog-title">${heading}</h2>${button('close', '', 'circle', 'close', 'aria-label="关闭"')}</div>${body}<p id="feedback" role="alert" hidden></p>`
+    `<div class="headline">${button('dialogBack','返回','back-link','back','aria-keyshortcuts="Alt+ArrowLeft"')}<h2 id="dialog-title">${heading}</h2>${button('close', '', 'circle', 'close', 'aria-label="关闭"')}</div>${body}<p id="feedback" role="alert" hidden></p>`
+  dialogBackLabel()
   $('dialog').scrollTop=0
   if (!$('dialog').open) $('dialog').showModal()
   for (const el of document.querySelectorAll('dialog input[placeholder]:not([aria-label])')) el.setAttribute('aria-label',el.placeholder)
   $('#dialog-title').tabIndex=-1
   $('#dialog-title').focus({preventScroll:true})
 }
-const close = () => $('dialog').close()
+const close = () => {dialogTrail=[]; $('dialog').close()}
 const introductions={
   returnPhone:'核对电脑备份中在原路径找不到的文件，选定后再写回原手机。',
   mobile:'查看手机相册和本地副本，按相册选择同步范围。',settings:'管理外观、窗口和备份偏好。',home:'',phone:'管理 USB 连接，查看手机电量和存储空间。',gallery:'离线浏览当前备份中的照片和视频，预览不会修改原图。',stats:'查看相册占用、备份覆盖率和待备份文件。',history:'查看备份批次、历史版本和回收区。',search:'搜索当前原图和旧版归档，恢复时另存副本。',tools:'检查数据安全、管理副本或调整传输设置。'
@@ -191,7 +197,8 @@ function updatePower(s) {
   if (!pane.firstChild) pane.innerHTML=`<div class="alert error">${icon('clock')}<b class="grow"></b>${button('cancelPower','取消关机','secondary')}</div>`
   pane.querySelector('b').textContent=status
 }
-function go(next) {
+function go(next,menu=false) {
+  rememberPage(next,menu)
   openMenu(false)
   restorePage=null
   if(next!=='gallery') mobileScope=''
@@ -212,6 +219,7 @@ async function update(op = 'state', data = {}) {
   const next = await call(op, data)
   if (stamp !== serial) return
   if (state && state.locationId !== next.locationId) {
+    clearNavigation()
     pendingLibrary=next.profileLocation===next.locationId&&['gallery','mobile'].includes(view)?view:''
     mobileScope=''
     results = null
@@ -220,7 +228,9 @@ async function update(op = 'state', data = {}) {
     if ($('dialog').open && !$('#pcPicker')) close()
   }
   if (state?.space && state.space!==next.space && reportData?.id===state.space && $('dialog').open && $('#detailRows')) close()
+  if(state && (state.preview?.id!==next.preview?.id||state.album!==next.album))hiddenPreview=''
   if (state?.album && state.album!==next.album) {
+    clearGalleryTrail()
     album=null
     nearby.clear()
     aiResult=null
@@ -257,6 +267,7 @@ async function update(op = 'state', data = {}) {
     const report=await call('report',{kind:'album',id:state.album})
     if (stamp!==serial) return
     if(album?.id===report.id&&album.collectionVersion!==report.collectionVersion){
+      clearGalleryTrail()
       resetPicked()
       if($('#largePhoto')) close()
       if($('#collectionEdit,#collectionExport')||($('#pcPicker')&&comparing==='collection')) close()
@@ -283,6 +294,7 @@ async function update(op = 'state', data = {}) {
   }
   applyPage()
   paint()
+  if(!state.busy&&wanted&&state.job?.kind===wanted.kind&&state.job.status!=='success')wanted=null
   if (!state.busy && !pendingReportOpen && wanted && state.job?.status==='success' &&
       state.job.kind===wanted.kind && !$('dialog').open) {
     const request=wanted
@@ -383,6 +395,7 @@ function paint() {
   $('h1').textContent = title[view]
   $('#intro').textContent=introductions[view]
   $('#page').dataset.view=view
+  drawPageBack()
   updatePower(s)
   document.querySelectorAll('[data-nav]').forEach((el) => {
     if (el.dataset.nav === view) el.setAttribute('aria-current', 'page')
@@ -556,10 +569,12 @@ function setting(act, sym, color, title, hint) {
 }
 function home() {
   const s=state
-  const top=s.preview && !s.busy ? preview() : s.busy && s.job?.kind!=='refresh' ? '' : hero()
+  const collapsed=s.preview&&hiddenPreview===s.preview.id
+  const top=s.preview && !s.busy && !collapsed ? preview() : s.busy && s.job?.kind!=='refresh' ? '' : hero()
   const welcome=s.welcome?`<div class="alert">${icon('info')}<div class="grow">第一次备份？从连接手机到核对清单，只需三步。</div>${button('wizard','开始引导','secondary')}${button('finishWizard','跳过','link')}</div>`:''
   if(s.preview?.mobile&&!s.busy)return top+'<section class="panel between"><p>本次仅处理已选相册。如需改为常规备份，请重新扫描全部目录。</p>'+button('scan','扫描全部目录','secondary','refresh')+'</section>'
-  return welcome + top + `<section class="panel route">
+  const resume=collapsed&&!s.busy?`<div class="alert">${icon('info')}<span class="grow">已保留本次预览，重新扫描将更新清单。</span>${button('showPreview','查看备份预览','secondary')}</div>`:''
+  return welcome + resume + top + `<section class="panel route">
     <div class="headline"><h2>备份设置</h2>${button('original','原图备份','pill','info')}</div>
     <div class="route-grid">
       ${setting('choose','phone','blue','手机目录 · '+s.roots.length+' 个',s.roots.slice(0,3).map(sourceName).join('、')+(s.roots.length>3?' 等':'')+'（含子目录）')}
@@ -720,6 +735,7 @@ function highlightMonth(){
 }
 function drawPhotos() {
   if (!$('#photos')) return
+  drawPageBack()
   const q=photoQ.toLowerCase().trim()
   const extra=studioMatch()
   const matches=i=>extra(i)||!photoFilter||photoFilter===album.origins[i]||
@@ -817,7 +833,7 @@ function lightbox(index) {
   }).catch(e=>{detail.textContent=e.message})
 }
 document.addEventListener('keydown',e=>{
-  if ($('#largePhoto') && e.target.tagName!=='VIDEO' && ['ArrowLeft','ArrowRight'].includes(e.key)) {
+  if (!e.defaultPrevented && !e.altKey && $('#largePhoto') && e.target.tagName!=='VIDEO' && ['ArrowLeft','ArrowRight'].includes(e.key)) {
     e.preventDefault()
     lightbox(photoIndex+(e.key==='ArrowLeft'?-1:1))
   }
@@ -840,7 +856,9 @@ function wirelessPanel(){
 }
 let vaultSelection
 async function vaultPanel(path=''){
+  const source=$('#vaultPath')
   const info=path?await call('vaultList',{path}):null
+  if(path&&(!source?.isConnected||!$('dialog').open))return
   vaultSelection=info
   showDialog('加密副本',`<p>仅加密「当前备份」的副本，不会加密或移除原目录。可选择本地目录或已映射的 NAS 盘。</p>
     <div class="searchbar"><input id="vaultPath" placeholder="独立加密目录的完整路径" value="${esc(info?.path)}">${button('vaultList','读取目录')}</div>
@@ -850,7 +868,7 @@ async function vaultPanel(path=''){
     <div class="actions space">${button('vaultSave','创建加密快照','primary')}</div>
     ${info.rows.length?`<h3>核验或恢复快照</h3><p>恢复目标为 ${esc(state.destination)} 下的「已恢复文件」新目录。</p>
       ${selectList('vaultSnapshot','加密快照',info.rows.map(k=>[k,k.slice(0,-9)]),info.rows[0])}
-      <div class="actions space">${button('vaultCheck','核验快照')}${button('vaultRestore','解密另存')}</div>`:''}`:''}`)
+      <div class="actions space">${button('vaultCheck','核验快照')}${button('vaultRestore','解密另存')}</div>`:''}`:''}`,info&&!$('#vaultPassword')?'#vaultPath':'')
 }
 function policyPanel() {
   showDialog('备份策略',`<p>策略文件只包含所选手机目录、排除规则、校验和备份模式。导入策略会关闭当前自动备份。</p>
@@ -866,7 +884,7 @@ function rulesPanel(r=state.rules) {
     <p>仅包含此大小范围内的文件，单位为字节，0 表示不限。</p>
     <div class="searchbar"><input id="ruleMin" aria-label="最小字节数" type="number" min="0" value="${r.min}">至<input id="ruleMax" aria-label="最大字节数" type="number" min="0" value="${r.max}"></div>
     <p>镜像时保留被排除的本地文件。保存后会关闭自动备份。</p>
-    <div class="actions">${button('ruleTest','预览排除项')}${button('setRules','保存规则','primary')}</div>`)
+    <div class="actions">${button('ruleTest','预览排除项')}${button('setRules','保存规则','primary')}</div>`,'[data-act=rulesPanel]')
 }
 async function ruleResult(){
   const r=await call('report',{kind:'ruleTest',id:state.ruleTest})
@@ -918,9 +936,9 @@ function wizard(step=0){
     ['选定范围','勾选相机、微信等手机目录，选择电脑上的备份根目录。可以在概览随时调整。','choose','选择手机目录'],
     ['核对首次备份','建议先用只增不删。点击扫描手机，核对变更和剩余容量，再开始备份。','destination','选择保存位置']]
   const [heading,text,act,label]=steps[step]
-  showDialog((step+1)+' / 3　'+heading,`<p>${text}</p><p class="sub">${esc([statusNames[state.connection],state.roots.join('、'),state.destination][step])}</p>
+  showDialog('<span data-step="'+step+'">'+(step+1)+' / 3　'+heading+'</span>',`<p>${text}</p><p class="sub">${esc([statusNames[state.connection],state.roots.join('、'),state.destination][step])}</p>
     <div class="actions">${button(act,label,'secondary','',disabled())}${step?button('wizard','上一步','link','',`data-i="${step-1}"`):''}
-    ${step===2?button('finishWizard','完成','primary'):button('wizard','下一步','primary','',`data-i="${step+1}"`)}</div>`)
+    ${step===2?button('finishWizard','完成','primary'):button('wizard','下一步','primary','',`data-i="${step+1}"`)}</div>`,'[data-act=wizard]')
 }
 function preferences() {
   showDialog('传输与通知',`<div class="between space"><b>手机传输限速</b>${selectList('speedCap','手机传输限速',[0,5,10,20,40,80].map(n=>[n,n?n+' MB/s':'不限速']),state.limit)}</div>
@@ -1123,13 +1141,13 @@ function guide() {
  <li>在「关于手机」中连续点按版本号或系统版本以启用开发者选项，再搜索「USB 调试」并开启。小米通常在「更多设置」，三星可在「软件信息」中找到版本号。</li>
  <li>用数据线连接一台手机并解锁，只接受自己信任的电脑发出的调试请求。若无提示，请尝试另一根数据线或 USB 口。</li>
  <li>连接后选好手机目录，先扫描，再确认首次或增量备份。用完可在手机上关闭 USB 调试。</li></ol>
- <div class="actions">${button('close', '关闭')}${button('detect', '重新检测', 'primary', 'refresh', disabled())}</div>`,
+ <div class="actions">${button('close', '关闭')}${button('detect', '重新检测', 'primary', 'refresh', disabled())}</div>`, '[data-act=wizard]',
   )
 }
 function settings() {
   if (state.mode === 'mirror') {
     showDialog('镜像校验', `<p>镜像模式会逐文件核对原件并回读新写入的文件。切回只增不删后可调整校验方式。</p>
-      <div class="actions">${button('close', '知道了', 'primary')}</div>`)
+      <div class="actions">${button('close', '知道了', 'primary')}</div>`,'[data-act=checks]')
     return
   }
   showDialog(
@@ -1145,7 +1163,7 @@ function settings() {
        `<label class="pick"><input type="radio" name="check" value="${mode}" ${state.check === mode ? 'checked' : ''}><div>${descriptions[mode]}<p class="sub">${hint}</p></div></label>`,
    )
    .join('')}
- <div class="actions">${button('close', '取消')}${button('setCheck', '保存', 'primary')}</div>`,
+ <div class="actions">${button('close', '取消')}${button('setCheck', '保存', 'primary')}</div>`, '[data-act=checks]',
   )
 }
 function openPicker() {
@@ -1154,7 +1172,7 @@ function openPicker() {
   allFiles = state.allFiles
   choiceError = ''
   subfolders = []
-  showDialog('选择手机目录', '<div id="picker"></div>')
+  showDialog('选择手机目录', '<div id="picker"></div>','[data-act=wizard]')
   drawPicker()
   if (state.connection === 'online') browse('')
 }
@@ -1196,7 +1214,7 @@ function drawPicker() {
     `<div class="between"><b>已选 ${chooser.length} 个目录</b><div class="actions">${button('defaults', '常用目录', 'link')}${button('clear', '清空', 'link')}</div></div>
  <div class="chips">${chooser.map((path, i) => button('remove', esc(sourceName(path)), 'chip', 'close', `data-i="${i}"`)).join('')}</div>
  <p class="sub">勾选父目录会包含其所有子目录。只想备份部分子目录时，请先取消父目录。</p>
- <div class="trail">${parent ? button('up', '', 'circle', 'back', 'aria-label="返回上一级"') : icon('phone')}<b>${online ? '内部存储' + esc(parent ? '/' + parent : '') : '常用目录 · 连接后可逐层浏览'}</b></div>
+ <div class="trail">${parent ? button('up', '上一级', 'back-link', 'back', 'aria-label="返回上一级"') : icon('phone')}<b>${online ? '内部存储' + esc(parent ? '/' + parent : '') : '常用目录 · 连接后可逐层浏览'}</b></div>
  <div id="folders">${
    loading
      ? '正在读取目录…'
@@ -1230,12 +1248,12 @@ async function openDestination(copy=false) {
       <label class="label"><input id="collectionTree" type="checkbox">保留手机目录结构</label><label class="label"><input type="checkbox" id="withCompanions">同时导出同目录的配套文件与连拍组（请核对预览）</label>`:copy==='space'?'<p>选择另一块物理硬盘上包含「当前备份」和索引的文件夹。只读取，不切换位置。</p>':copy?`<p class="sub">源位置 · ${esc(state.destination)}。请选择独立的目标文件夹。</p>`:''}
     <div class="between"><b>本地、移动硬盘和已映射 NAS</b>${button('driveRefresh', '刷新磁盘', 'link', 'refresh')}</div>
     <div id="drives">正在检测磁盘…</div>
-    <div class="searchbar"><button class="circle" data-act="pcUp" disabled aria-label="上一级文件夹">${icon('back')}</button>
+    <div class="searchbar"><button class="back-link" data-act="pcUp" disabled aria-label="上一级文件夹">${icon('back')}上一级</button>
       <input id="pcPath" aria-label="备份文件夹完整路径" autocomplete="off" spellcheck="false" placeholder="输入或粘贴完整路径">
       ${button('pcGo', '查看', 'secondary')}</div>
     ${suggestedFolder()}<div id="pcContents"></div>
     <div class="actions">${button('close', '取消')}${button('pcSave', copy==='collection'?'预览导出':copy==='space'?'核对两块硬盘':copy?'比较两处备份':'使用此位置', 'primary', 'check', 'disabled')}</div>
-  </div>`)
+  </div>`,'[data-act=wizard],#spaceDays')
   $('#pcPath').value = copy==='collection' ? state.destination.replace(/([\\/])[^\\/]+[\\/]?$/,'$1') : state.destination
   await refreshDrives()
 }
@@ -1304,15 +1322,14 @@ async function saveDestination() {
   if (!pcFolder || (!comparing && pcFolder.error) || $('#pcPath').value !== pcFolder.path) return
   if (comparing==='collection') return previewCollection()
   if (comparing) {
-    close()
-    if (comparing==='space') return runReport('space',spacePanel,{days:spaceDays,path:pcFolder.path,volume:pcFolder.volume})
-    return runReport('compare',transferPanel,{path:pcFolder.path,volume:pcFolder.volume})
+    if (comparing==='space') return reportFromDialog('space',spacePanel,{days:spaceDays,path:pcFolder.path,volume:pcFolder.volume})
+    return reportFromDialog('compare',transferPanel,{path:pcFolder.path,volume:pcFolder.volume})
   }
   $('[data-act=pcSave]').disabled = true
   try {
     await action('destination', { path: pcFolder.path, volume: pcFolder.volume })
     close()
-    go('home')
+    go('home',true)
     toast(`保存位置已更新，已识别 ${num(state.packs.length)} 个备份批次。`)
   } catch (e) {
     if ($('#pcPicker')) $('[data-act=pcSave]').disabled = false
@@ -1381,7 +1398,7 @@ async function libraryPanel(binOnly) {
   selected=new Set()
   drawLibrary(binOnly?'bin':'all')
 }
-function drawLibrary(tab,query='') {
+function drawLibrary(tab,query='',from='') {
   const old=library.rows.filter(r=>r.tag)
   showDialog('历史版本与回收区',`<div id="library">
     <div class="lib-tabs">${[['all','全部版本'],['bin','回收区'],['events','变更时间线']].map(([k,label])=>button('lib'+k,label,k===tab?'primary':'secondary')).join('')}</div>
@@ -1392,7 +1409,7 @@ function drawLibrary(tab,query='') {
     <div class="between"><span id="picked"></span>${button('libSelect','选中本页','link')}${button('libClear','清空选择','link')}</div>
     <div class="actions">${tab==='bin'?button('libDelete','清理所选','danger'):''}${button('libRecover','另存所选','primary')}</div>
     <p class="sub">每次最多 500 项。另存到「已恢复文件」，按版本和原路径分开，不覆盖现有文件。旧版 TAR 请在查找与恢复中提取。</p>`}
-    </div>`)
+    </div>`,from)
   filterLibrary()
 }
 function filterLibrary() {
@@ -1435,12 +1452,18 @@ async function handle(act, i) {
   if(act.startsWith('replica'))return replicaAction(act,i)
   if (Object.hasOwn(title, act)) {
     close()
+    const back=pageReturn()
+    if(pageTrail.at(-1)?.view===act&&back?.[0]===title[act])return back[1]()
     go(act)
     return
   }
   if(act.startsWith('mobile'))return mobileAction(act,i)
   if(act.startsWith('ai'))return aiHandle(act,i)
   switch (act) {
+    case 'dialogUp':
+    case 'dialogBack':return backDialog()
+    case 'pageBack':return pageReturn()?.[1]()
+    case 'showPreview':return togglePreview(true)
     case 'retryLink':return wakePage()
     case 'exitApp':return showDialog('退出助手','<p>所有窗口和托盘服务将停止。下次可双击程序重新打开。</p>'+button('close','返回')+button('exitConfirmed','确认退出','primary'))
     case 'exitConfirmed':return exitApp()
@@ -1481,11 +1504,13 @@ async function handle(act, i) {
       } finally {el.disabled=false}
       return
     }
-    case 'wizard': return wizard(i||0)
+    case 'wizard':
+      if($('#dialog-title [data-step]')&&i<+$('#dialog-title [data-step]').dataset.step)return backDialog()
+      return wizard(i||0)
     case 'finishWizard': close();return action('appearance',{welcome:false})
     case 'policyPanel': return policyPanel()
     case 'rulesPanel': return rulesPanel()
-    case 'editRules': return rulesPanel(reportData.rules)
+    case 'editRules': return dialogTrail.length?backDialog():rulesPanel(reportData.rules)
     case 'exportPolicy':
       reportData=await call(act)
       return downloadReport()
@@ -1499,8 +1524,7 @@ async function handle(act, i) {
     case 'setRules': case 'ruleTest': {
       const rules={patterns:$('#patterns').value.split('\n').map(p=>p.trim()).filter(Boolean),min:+$('#ruleMin').value,max:+$('#ruleMax').value}
       if(act==='ruleTest'){
-        close()
-        return runReport(act,ruleResult,{rules})
+        return reportFromDialog(act,ruleResult,{rules})
       }
       await action(act,{rules})
       close()
@@ -1522,8 +1546,7 @@ async function handle(act, i) {
     case 'resCheck': {
       const params={mode:$('#resMode').value,root:$('#resRoot').value,key:$('#resKey').value,other:$('#resOther').value,prefix:$('#resPrefix').value}
       if(params.mode==='export'&&!params.key) throw Error('请选择快照。')
-      close()
-      return runReport('rescue',rescueResult,params)
+      return reportFromDialog('rescue',rescueResult,params)
     }
     case 'applyRescue': {
       const report=$('dialog [data-report]').dataset.report
@@ -1545,9 +1568,12 @@ async function handle(act, i) {
       drawPhotos()
       return highlightMonth()
     }
-    case 'collectionTab': return switchCollection(album.collections[i]?.id||'')
-    case 'collectMore': return switchCollection('',collectionId)
-    case 'cancelAdd': return switchCollection(addingId)
+    case 'collectionTab':
+      if(i<0&&currentCollection()&&galleryBase)return pageReturn()[1]()
+      if(i>=0&&!currentCollection()&&!aiResult)galleryBase=galleryOrigin()
+      return switchCollection(album.collections[i]?.id||'')
+    case 'collectMore':addOrigin=galleryOrigin();return switchCollection('',collectionId)
+    case 'cancelAdd': return leaveAdd()
     case 'acceptAdd': return saveCollection(null,true)
     case 'newCollection': return chooseCollection('create')
     case 'renameCollection': return chooseCollection('rename')
@@ -1609,9 +1635,10 @@ async function handle(act, i) {
     case 'libevents':
       return drawLibrary(act.slice(3))
     case 'byPath':
-      return drawLibrary('all',library.rows[i].name)
+      if($('#libQuery').dataset.tab==='all'&&$('#libQuery').value===library.rows[i].name)return
+      return drawLibrary('all',library.rows[i].name,'#library')
     case 'eventPaths':
-      showDialog('批次变更',itemTable(library.events[i].paths)+`<div class="actions">${button('libevents','返回时间线')}</div>`)
+      showDialog('批次变更',itemTable(library.events[i].paths)+`<div class="actions">${button('dialogUp','返回时间线')}</div>`,'#library')
       return displayItems()
     case 'libPrev':
     case 'libNext':
@@ -1624,18 +1651,18 @@ async function handle(act, i) {
       selected.clear()
       return renderLibrary()
     case 'picture': {
-      const r=library.rows[i], tab=$('#libQuery').dataset.tab
+      const r=library.rows[i], source=$('#library')
       const img=await call('picture',{report:library.id,ids:[i]})
-      if (!$('#library')) return
+      if (!source?.isConnected||!$('dialog').open) return
       URL.revokeObjectURL(imageUrl)
       imageUrl=URL.createObjectURL(new Blob([Uint8Array.from(atob(img.data),c=>c.charCodeAt(0))]))
-      showDialog('版本预览',`<img class="version-image" src="${imageUrl}" alt="无法显示图片"><p class="path-pair">${esc(r.name)} · ${esc(date(r.date))}</p><div class="actions">${button('lib'+tab,'返回列表')}</div>`)
+      showDialog('版本预览',`<img class="version-image" src="${imageUrl}" alt="无法显示图片"><p class="path-pair">${esc(r.name)} · ${esc(date(r.date))}</p><div class="actions">${button('dialogUp','返回列表')}</div>`,'#library')
       break
     }
     case 'libDelete':
       showDialog('永久清理回收区',`<p>即将永久删除 ${selected.size} 个回收区文件，不经过 Windows 回收站。请先核对路径和版本。</p>
         <pre class="diff-paths">${[...selected].map(n=>esc(library.rows[n].tag+'/'+library.rows[n].name)).join('\n')}</pre>
-        <div class="actions">${button('libbin','取消')}${button('confirmPurge','确认永久删除','danger')}</div>`)
+        <div class="actions">${button('dialogUp','取消')}${button('confirmPurge','确认永久删除','danger')}</div>`,'#library')
       break
     case 'libRecover':
     case 'confirmPurge':
@@ -1665,8 +1692,7 @@ async function handle(act, i) {
     case 'doubleCheck':
       spaceDays=+$('#spaceDays').value
       if (act==='doubleCheck') return openDestination('space')
-      close()
-      return runReport('space',spacePanel,{days:spaceDays})
+      return reportFromDialog('space',spacePanel,{days:spaceDays})
     case 'largeFiles': {
       const rows=(dashboard[chartSource] || dashboard.local).largest
       showDialog('大文件排行 · 前 30 项',itemTable(rows.map(([name,n])=>['文件',name,n])))
@@ -1894,9 +1920,10 @@ document.addEventListener('click', (e) => {
   if (!el || el.disabled || !state) return
   if (el.dataset.nav) {
     const compact=$('aside').classList.contains('expanded')
-    go(el.dataset.nav)
+    go(el.dataset.nav,true)
     if (compact) $('#page').focus({preventScroll:true})
   }
+  if(el.dataset.act==='close'&&dialogTrail.length&&!el.classList.contains('circle'))return backDialog()
   if (el.dataset.act) handle(el.dataset.act, Number(el.dataset.i)).catch((e) => toast(e.message))
 })
 document.addEventListener('change', (e) => {
@@ -1933,6 +1960,8 @@ document.addEventListener('change', (e) => {
 })
 $('dialog').addEventListener('close', () => {
   if ($('dialog').open) return // a queued close must not clear a newly opened picker
+  dialogTrail=[]
+  manualPlan=exportPreview=null
   rtRelease()
   previewRows=[]
   if (imageUrl) URL.revokeObjectURL(imageUrl)

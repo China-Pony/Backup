@@ -7,7 +7,22 @@ const rtFolder=x=>x.name.includes('/')?x.name.slice(0,x.name.lastIndexOf('/')):'
 const rtDate=x=>x.time?new Date(x.time).toLocaleDateString('sv-SE'):'时间未知'
 const rtPerPage=48
 let rtReport,rtReceipt,rtChoice=new Set(),rtShown=[],rtFilter={},rtObserver,rtURL='',rtSeq=0
+let rtPrevious='missing',rtHidden=null
+function rtShowReceipt(show){
+  rtHidden=show?null:state.returnResult
+  revision=''
+  paint()
+  window.scrollTo(0,0)
+}
+function rtChangeMode(mode){
+  if(mode==='selected'&&rtFilter.mode!=='selected')rtPrevious=rtFilter.mode
+  rtFilter.mode=mode
+  rtFilter.page=0
+  revision=''
+  paint()
+}
 function rtReset(){
+  rtPrevious='missing'
   rtChoice.clear()
   rtFilter={mode:'missing',query:'',folder:'',kind:'',source:'',from:'',to:'',page:0}
 }
@@ -57,6 +72,9 @@ function returnPage(){
     <div class="rt-end">${box('phone')}<div><small>目标 · 手机原目录</small><strong>${esc(model)}</strong></div></div>
     ${button('rtScan',r||receipt?'重新检查':'检查手机','secondary','refresh',rtReady()?'':'disabled')}</section>`
   if(s.busy)return head
+  if(receipt&&receipt.id===rtHidden)return head+`<section class="panel between">
+    <div><h2>上次恢复</h2><p>已核验 ${num(receipt.completed.length)} / ${num(receipt.count)} 项。重新检查可更新手机清单。</p></div>
+    ${button('rtReceipt','查看恢复结果','secondary')}</section>`
   if(!r)return head+(receipt?rtReceiptCard(receipt):`<section class="panel">${empty(!online?'连接原手机后检查':!s.indexed?'请选择包含原图的文件夹备份':'对比手机与电脑备份',
     '检查只读取共享存储。先看缩略图和原图，再勾选要恢复的内容。只有最后确认才会写入手机。')}
     <div class="actions rt-center">${online?button('destination','选择电脑备份','secondary','drive'):button('phone','手机管理','primary','phone')}</div></section>`)
@@ -237,10 +255,11 @@ async function rtConfirm(){
 }
 
 async function rtHandle(act,i){
+  if(act==='rtReceipt')return rtShowReceipt(true)
   if(act==='rtScan')return start('returnScan')
   if(!rtReport||rtReport.id!==state.returnScan||state.busy)throw Error('请等待任务完成，或重新检查手机。')
   const id=rtReport.id
-  if(act==='rtMode'){rtFilter.mode=rtModes[i];rtFilter.page=0;revision='';paint();return}
+  if(act==='rtMode')return rtChangeMode(rtModes[i])
   if(act==='rtClearFilters'){
     Object.assign(rtFilter,{kind:'',source:'',from:'',to:'',query:'',folder:'',page:0})
     revision='';paint();return

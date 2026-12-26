@@ -133,18 +133,20 @@ function videoScrub(box,video,url){
 async function previewHandle(act,i){
   const cache=(action,extra)=>call('cache',{action,...extra})
   if(act==='cachedPage'){
+    const source=$('#dialog-title')
     const r=await cache('browse',{page:i})
+    if(!source?.isConnected||!$('dialog').open)return
     showDialog('离线缩略图',`<p>显示所有备份库中缓存的画面，同一内容可能有多个尺寸。离线预览不能用于恢复原件。</p>
       <div class="photo-grid" id="offline"></div><div class="actions">
       ${button('cachedPage','上一页','secondary','',i?'data-i="'+(i-1)+'"':'disabled')}
       ${button('cachedPage','下一页','secondary','',r.more?'data-i="'+(i+1)+'"':'disabled')}
-      ${button('previewOptions','返回设置')}</div>`)
+      ${button('dialogUp','返回设置')}</div>`,'#cachePath')
     for(const data of r.items)$('#offline').append(jpeg(data))
     if(!r.items.length)$('#offline').textContent='暂无缓存'
     return
   }
-  if(act==='cacheClear')return showDialog('清空预览缓存',`<p>清除所有已缓存的照片预览和视频封面，离线浏览将暂不可用。原件及标记保留。</p>${button('doClear','清空缓存','danger')}`)
-  if(act==='doClear'){nearby.clear();await cache('clear')}
+  if(act==='cacheClear')return showDialog('清空预览缓存',`<p>清除所有已缓存的照片预览和视频封面，离线浏览将暂不可用。原件及标记保留。</p>${button('doClear','清空缓存','danger')}`,'#cachePath')
+  if(act==='doClear'){nearby.clear();await cache('clear');dialogTrail=[]}
   if(act==='cacheSave'){
     await cache('save',{folder:$('#cachePath').value.trim(),enabled:$('#cacheOn').checked,encrypted:$('#cachePrivate').checked,limit:+$('#cacheLimit').value})
     close()

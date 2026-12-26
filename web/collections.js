@@ -27,6 +27,9 @@ function setPicked(i,on){
   pickedBytes+=(on?1:-1)*album.items[i][1]
 }
 function switchCollection(id,adding=''){
+  if(draftTimer)saveDraft()
+  if(!adding)addOrigin=null
+  if(!id&&!adding)clearGalleryTrail()
   mobileScope=''
   aiResult=null
   addingId=adding
@@ -155,7 +158,7 @@ async function previewCollection(){
     <div class="pc-summary"><small>新建文件夹</small><p class="photo-path">${esc(r.path)}</p>
     <p>${r.tree?'保留手机目录结构':'集中放在同一文件夹'} · ${gib(r.free)} 可用</p></div>
     <p>${r.renamed?`${num(r.renamed)} 个重名文件将自动添加序号。`:''}逐个复制原件并回读校验，不覆盖已有文件。中途取消后需重新导出。</p></section>
-    <div class="actions">${button('exportCollection','更改位置')}${button('confirmExport','复制并校验','primary','down')}</div>`)
+    <div class="actions">${button('dialogUp','更改位置')}${button('confirmExport','复制并校验','primary','down')}</div>`,'#pcPicker')
 }
 
 
