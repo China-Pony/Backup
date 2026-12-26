@@ -37,24 +37,26 @@ function safetyControls(d){
   const options=(all,value,suffix)=>all.map(n=>`<option value="${n}" ${n===value?'selected':''}>${n}${suffix}</option>`).join('')
   return `<h3 class="sync-heading">数据安全中心</h3>
   <p class="sub">当前库与上方勾选的副本参与。轮换回读最久未核验的原图，单独记录各盘进度。暂存与离线盘不计入。</p>
+  <div class="actions"><label>恢复演练 <select id="drillCount">${options([1,5,10],1,' 项')}</select></label>${button('guardSample','随机抽样演练')}</div>
+  <p class="sub">随机复制到系统临时目录，回读核对 SHA-256 后清理。不会写入手机。</p>
   <div class="actions"><label>期望副本 <select id="safeCount">${options([2,3,4,5],cfg.copies||2,' 份')}</select></label>
    <label>本次巡检 <select id="safePercent">${options([5,10,25,100],cfg.percent||5,'%')}</select></label>
    ${button('replicaInspect','开始巡检')}${d.safety?button('replicaReport','冗余报告','primary'):''}</div>`
 }
 function drawSafety(){
   const r=replicaData.safety
-  const filters={all:'全部',single:'仅一份通过',unique:'仅一库拥有',failed:'存在异常',none:'无已核实副本',plan:'补齐与修复'}
-  safetyRows=safetyFilter==='plan'?r.items:r.rows.filter(x=>safetyFilter==='all'||safetyFilter==='single'&&x.count===1||safetyFilter==='unique'&&x.unique||safetyFilter==='failed'&&x.bad||safetyFilter==='none'&&!x.count)
+  const filters={all:'全部',single:'仅一份通过',unique:'仅一库拥有',failed:'存在异常',none:'无已核实副本',plan:'补齐与修复',stale:'超期或未检',under:'未达目标',priority:'重点保护'}
+  safetyRows=safetyFilter==='plan'?r.items:r.rows.filter(x=>safetyFilter==='all'||safetyFilter==='single'&&x.count===1||safetyFilter==='unique'&&x.unique||safetyFilter==='failed'&&x.bad||safetyFilter==='none'&&!x.count||safetyFilter==='stale'&&x.stale||safetyFilter==='under'&&x.count<x.goal||safetyFilter==='priority'&&x.priority)
   const offset=safetyPage*50
-  showDialog('冗余报告',`<h3>达到 ${r.copies} 份 · ${num(r.protected)} / ${num(r.rows.length)} 项　${r.rows.length?(100*r.protected/r.rows.length).toFixed(1)+'%':'—'}</h3>
-   <p>异常或缺失 ${r.failed} 项 · 仅一份通过 ${r.totals[1]} 项 · 无已核实副本 ${r.totals[0]} 项</p>
+  showDialog('冗余报告',`<h3>达标（基础目标 ${r.copies} 份） · ${num(r.protected)} / ${num(r.rows.length)} 项　${r.rows.length?(100*r.protected/r.rows.length).toFixed(1)+'%':'—'}</h3>
+   <p>超 90 天或未检 ${num(r.stale)} 项 · 异常或缺失 ${r.failed} 项 · 仅一份通过 ${r.totals[1]} 项 · 无已核实副本 ${r.totals[0]} 项</p>
    ${r.separate?'':'<p class="alert warning">有副本位于同盘或物理盘身份无法确认，未重复计数。</p>'}
    ${r.disks.map(x=>`<p class="sub">${esc(x.path)} · ${esc(x.checked)} · 本轮回读 ${num(x.batch)} / ${num(x.total)}</p>`).join('')}
    <p class="sub">结果是巡检时的快照，含文件属性未变化的历史校验记录。不能作为删除手机原件的依据。</p>
    <div class="actions">${Object.values(filters).map((n,i)=>button('replicaFilter',n,Object.keys(filters)[i]===safetyFilter?'primary':'secondary','',`data-i="${i}"`)).join('')}</div>
    <div class="actions">${button('replicaBack','上一页','secondary','',offset?'':'disabled')} 共 ${num(safetyRows.length)} 项 · 第 ${safetyPage+1} 页 ${button('replicaNext','下一页','secondary','',offset+50<safetyRows.length?'':'disabled')}</div>
    ${safetyFilter==='plan'&&r.items.length?`<p>将写入 ${size(r.size)}，替换前保留异常文件。确认将处理所有页。</p>${button('replicaRestore','确认补齐和修复 '+num(r.items.length)+' 项','primary')}`:''}
-   ${safetyRows.slice(offset,offset+50).map(x=>Array.isArray(x)?`<p>${esc(x[0])} · ${esc(x[1])} · ${size(x[2])}</p>`:`<p><strong>${esc(x.path)}</strong> · ${x.count} 份 · ${esc(x.sha)}<br><small>${esc(x.locations)}</small></p>`).join('')}`,'#safeCount')
+   ${safetyRows.slice(offset,offset+50).map(x=>Array.isArray(x)?`<p>${esc(x[0])} · ${esc(x[1])} · ${size(x[2])}</p>`:`<p><strong>${esc(x.path)}</strong> · ${x.count} / ${x.goal} 份 · ${esc(x.sha)}<br><small>${esc(x.locations)}</small></p>`).join('')}`,'#safeCount')
 }
 
 let replicaData
@@ -75,6 +77,7 @@ function replicaSummary(r){
   return `<section class="panel"><h3>${esc(r.title)}</h3>
    ${(r.destinations||[]).map(p=>`<p class="sub">写入 · ${esc(p)}</p>`).join('')}
    <p>待处理 ${num(r.items.length)} 项 · ${size(r.size)}　跳过 ${num(r.skip)} 项 · 复用校验 ${num(r.reuse)} 项</p>
+   ${r.risk?'<label class="alert warning"><input id="syncRisk" type="checkbox">大量更新或疑似加密文件。已核对差异，仍要同步。</label>':''}
    ${r.warning?'<p class="alert warning">'+esc(r.warning)+'</p>':''}
    ${r.items.length?'<details><summary>查看差异</summary><div id="syncChanges">'+syncChanges(r)+'</div></details>':''}
    ${!r.warning?`<p id="syncMismatch" role="status" class="alert warning" hidden></p>
@@ -143,7 +146,7 @@ async function replicaAction(act,i){
   }
   if(['replicaFilter','replicaReport','replicaNext','replicaBack'].includes(act)){
     if(act==='replicaFilter'||act==='replicaReport'){
-      safetyFilter=act==='replicaReport'?'all':['all','single','unique','failed','none','plan'][i]
+      safetyFilter=act==='replicaReport'?'all':['all','single','unique','failed','none','plan','stale','under','priority'][i]
       safetyPage=0
     }else safetyPage+=act==='replicaNext'?1:-1
     return drawSafety()
@@ -157,13 +160,14 @@ async function replicaAction(act,i){
     const r=replicaData.report,apply=act==='replicaApply'
     if(apply&&(!sameDrives(r?.keys)||r.warning||$('#syncGroup0').hidden))
       throw Error(uiLabel('目标与预览不一致，请重新预览。','Drives changed. Run a new preview.'))
+    if(apply&&r.risk&&!$('#syncRisk')?.checked)throw Error('请核对异常变化并明确确认。')
     const keys=apply?r.keys:checkedDrives()
     if(!keys.length)throw Error('请先选择目标盘。')
     const deep=$('#replicaDeep').checked
     const union=act==='replicaUnion'
     const mode=apply?(r.mesh?'distribute':'apply'):(union||keys.length>1?'mesh':'preview')
     close()
-    return start('replica',{mode,union,keys,token:apply?r.id:'',deep})
+    return start('replica',{mode,union,keys,token:apply?r.id:'',ackRisk:apply&&r.risk?r.id:null,deep})
   }
   const d=replicaData=await call('replica',data)
   showDialog('多盘同步中心',`<div class="sync-source">${box('drive')}<div class="grow"><small>当前来源</small><h3 class="photo-path">${esc(d.source)}</h3></div></div>
@@ -218,4 +222,32 @@ async function manualAlbums(act){
    ${r.targets.map(t=>`<section class="panel"><h3>${esc(t.path)}</h3><p>标记变化 ${t.marks} 项 · 待关联 ${t.missing} 项 ${t.rules?' · 动态规则改变':''}${t.draft?' · 草稿改变':''}</p>${[...t.notes,...t.diffs].map(n=>'<p class="sub">'+esc(n)+'</p>').join('')}</section>`).join('')}
    <p class="alert">${icon('shield')}只写入整理索引和快照，原图保持不变。</p>
    <div class="actions">${button('dialogUp','取消')}${button('replicaAlbumCommit',undo?'确认撤销':'确认同步整理','primary')}</div>`,'#syncPolicy')
+}
+
+async function guardAction(act,index){
+  if(act==='guardSample'){
+    const count=+$('#drillCount').value
+    close()
+    return start('drill',{count})
+  }
+  const id=album.id
+  if(act==='guardDrill'){
+    close()
+    return start('drill',{index,id})
+  }
+  const saving=act==='guardSave'
+  const r=await call('photoSafety',{id,index,...(saving?{goal:+$('#guardGoal').value}:{})})
+  if(album?.id!==id||!$('dialog').open)return
+  if(saving){
+    toast('保护目标已保存，下次巡检生效')
+    return
+  }
+  showDialog('副本与保护目标',`<p class="photo-path">${esc(r.name)}</p><small>备份时间 ${esc(r.date)} · 手机 ${esc(r.phone)}</small>
+    <h3>有巡检通过记录的独立物理盘 · ${r.count} 份</h3>
+    ${r.locations.map(m=>`<div class="setting"><div class="grow"><b>${esc(m.status)}</b><p class="photo-path">${esc(m.path)}</p><small>${m.last?'上次回读 '+esc(m.last):'没有回读记录'}</small></div></div>`).join('')}
+    <p class="sub">按相同路径及内容匹配。历史记录不能作为删除依据。目标适用于同一手机的相同内容，只提高下次巡检的最低份数。</p>
+    <div class="actions">${selectList('guardGoal','保护目标',[[0,'跟随全库'],[2,'至少 2 份'],[3,'至少 3 份'],[4,'至少 4 份'],[5,'至少 5 份']],r.goal)}
+    ${button('guardSave','保存目标','primary','','data-i="'+index+'"')}${button('guardDrill','临时另存并核验','secondary','','data-i="'+index+'"')}
+    ${button('dialogUp','返回预览','link')}</div>
+    <details><summary>SHA-256</summary><p class="photo-path">${esc(r.sha)}</p></details>`, '#largePhoto,#sliceImage')
 }

@@ -618,6 +618,7 @@ function preview() {
   const heading = partial ? '断点续传预览' : mirror ? '镜像备份预览' : initial ? '首次备份预览' : '增量备份预览'
   const startLabel = p.confirm ? '核对镜像变更' : partial ? '继续备份' : mirror ? '开始镜像备份' : initial ? '开始首次备份' : '开始增量备份'
   return `<section class="panel preview${mirror?' mirror':''}" data-preview="${esc(p.id)}"><div class="headline"><h2>${heading}</h2><span class="pill">${p.actions ? '等待确认' : p.quick?'近期无新增':'已是最新'}</span></div>
+ ${p.risk?`<div class="alert warning"><div><b>异常变化 · 已暂停自动写入和并行分发</b><p>${esc(p.risk)}。请确认不是误删或异常加密。</p><label class="pick"><input type="checkbox" id="riskAck">我已核对明细，仅执行本次主盘备份</label></div></div>`:''}
  ${p.quick?'<p class="alert">仅导入近期媒体库中的新增原件，可能遗漏隐藏、未收录及配套文件。请定期标准扫描。</p>':''}
  ${p.deep?'<p class="sub">深度核验 · 按内容比对手机与电脑原件</p>':''}
  ${p.scanNote?'<p class="sub">'+esc(p.scanNote)+'</p>':''}
@@ -651,7 +652,7 @@ function preview() {
  ${state.health?.risk || state.volumeNotice ? `<p class="alert error space">${esc(state.health?.risk?diskRisk(state.health):state.volumeNotice)}${button('changeDrive','更换位置','secondary','',disabled())}</p>` : ''}
  ${p.longPaths ? `<p class="alert warning space">${num(p.longPaths)} 项的临时或最终路径较长，助手会使用 Windows 扩展路径。为方便在其他软件中打开，建议使用较短的备份根目录。</p>` : ''}
  ${p.warning ? `<div class="alert error space">${esc(p.warning)}</div>` : ''}
- ${p.actions&&!state.busy&&state.mode==='append'&&!p.mobile?button('replicaFan',fanRequest(p.id)?'已选 '+fanRequest(p.id).keys.length+' 个分发目标':'本次并行分发…','secondary','drive'):''}
+ ${p.actions&&!p.risk&&!state.busy&&state.mode==='append'&&!p.mobile?button('replicaFan',fanRequest(p.id)?'已选 '+fanRequest(p.id).keys.length+' 个分发目标':'本次并行分发…','secondary','drive'):''}
  ${p.actions && !state.busy?`<label class="pick"><input type="checkbox" id="shutdown" data-preview="${esc(p.id)}">仅本次备份成功后倒计时 120 秒关机</label><div class="sub">请保持页面打开。当前接收速度${state.limit?'上限 '+state.limit+' MB/s':'不限'}。${button('prefs','传输与通知','link')}</div>`:''}
  <div class="actions space">${button('backup', startLabel, 'primary', 'archive', p.warning || !p.actions || state.busy ? 'disabled' : '')}${button(p.mobile?'mobileAgain':'scan', '重新扫描', 'secondary', 'refresh', disabled())}${p.mobile?button('mobile','返回手机相册','link'):''}</div></section>`
 }
@@ -1048,6 +1049,7 @@ function lightbox(index) {
    ${previewRows.length>1?'<div id="film">'+filmstrip(index)+'</div>':''}
    </div><div class="inspector"><h3>${icon(video?'archive':'photo')}${video?'视频信息':'照片信息'}</h3>
    <p class="photo-path">${marker(i)} ${esc(name)} ${esc(markOf(i).tags||'')} ${esc(markOf(i).note||'')}</p>
+   ${button('guardPhoto','副本与保护目标','link','shield','data-i="'+i+'"')}
    ${album.pairs?.[i]?`<details><summary>关联文件（最多显示 50 项）</summary>${album.pairs[i].map(f=>`<p class="photo-path">${esc(f)}</p>`).join('')}</details>`:''}
    <p class="sub">${taken?'拍摄':'修改'}时间 ${esc(stamp)} · ${size(n)}</p>
    ${video?'':`<div id="aiImage">${button('aiDetail','查看本地分析详情','link','',`data-i="${i}"`)}</div>`}
@@ -1202,7 +1204,7 @@ function preferences() {
     <p>备份完成、USB 中断、任务失败或检测到磁盘风险时提醒。Windows 通知设置可能影响显示。开启并保存后会发送测试通知。</p>
     <div class="actions">${button('close','取消')}${button('savePrefs','保存设置','primary')}</div>`)
 }
-const taskNames={warm:'生成预览',returnScan:'检查手机缺失项',returnPlan:'预检恢复清单',returnWrite:'恢复到手机',relayRetry:'补齐副本',replica:'多盘同步',mobile:'手机相册',aiRun:'本地分析',aiDownload:'下载模型',exportAlbum:'导出相册',vaultSave:'加密快照',vaultCheck:'加密核验',vaultRestore:'解密另存',ruleTest:'规则预览',rescue:'恢复核验',applyRescue:'灾难恢复',backup:'手动备份',auto:'自动备份',scan:'扫描',space:'空间检查',stats:'统计',album:'相册',power:'关机',alert:'通知',health:'硬盘健康',refresh:'刷新',test:'测速',repair:'修复',audit:'完整性检查',verify:'校验',restore:'恢复',migrate:'复制迁移',compare:'比较',duplicates:'重复检查',omissions:'遗漏检查',versions:'历史版本',purge:'清理回收区',recoverVersions:'恢复版本',install:'安装工具'}
+const taskNames={drill:'恢复演练',warm:'生成预览',returnScan:'检查手机缺失项',returnPlan:'预检恢复清单',returnWrite:'恢复到手机',relayRetry:'补齐副本',replica:'多盘同步',mobile:'手机相册',aiRun:'本地分析',aiDownload:'下载模型',exportAlbum:'导出相册',vaultSave:'加密快照',vaultCheck:'加密核验',vaultRestore:'解密另存',ruleTest:'规则预览',rescue:'恢复核验',applyRescue:'灾难恢复',backup:'手动备份',auto:'自动备份',scan:'扫描',space:'空间检查',stats:'统计',album:'相册',power:'关机',alert:'通知',health:'硬盘健康',refresh:'刷新',test:'测速',repair:'修复',audit:'完整性检查',verify:'校验',restore:'恢复',migrate:'复制迁移',compare:'比较',duplicates:'重复检查',omissions:'遗漏检查',versions:'历史版本',purge:'清理回收区',recoverVersions:'恢复版本',install:'安装工具'}
 async function taskHistory() {
   reportData=await call('tasks')
   const labels={success:'完成',error:'失败',stopped:'已取消',warning:'警告',info:'提示'}
@@ -1212,6 +1214,7 @@ async function taskHistory() {
   displayItems()
 }
 function manualBackup(preview,confirm) {
+  if(state.preview?.risk&&!$('#riskAck')?.checked)throw Error('请核对异常变化并勾选确认。')
   const shutdown=!!$('#shutdown')?.checked
   if (shutdown) {
     showDialog('确认本次备份后关机',`<div class="alert warning">${icon('clock')}备份成功后将倒计时 120 秒，然后请求 Windows 关机。</div>
@@ -1220,7 +1223,7 @@ function manualBackup(preview,confirm) {
     return
   }
   close()
-  return start('backup',{preview,confirm,safety:confirm,shutdown:false,relay:fanRequest(preview)})
+  return start('backup',{preview,confirm,safety:confirm,shutdown:false,ackRisk:$('#riskAck')?.checked?preview:null,relay:fanRequest(preview)})
 }
 let toolQuery='',toolSection=-1
 function filterTools(){
@@ -1795,6 +1798,7 @@ async function handle(act, i) {
     return
   }
   if(act.startsWith('rt'))return rtHandle(act,i)
+  if(act.startsWith('guard'))return guardAction(act,i)
   if(act.startsWith('replica'))return replicaAction(act,i)
   if (Object.hasOwn(title, act)) {
     close()
@@ -2162,7 +2166,7 @@ async function handle(act, i) {
       const {id,confirm}=$('dialog [data-act=approvePower]').dataset
       if (state.preview?.id!==id || state.busy) throw Error('备份预览已过期，请重新扫描。')
       close()
-      return start('backup',{preview:id,relay:fanRequest(id),safety:confirm,confirm:confirm || undefined,shutdown:true})
+      return start('backup',{preview:id,ackRisk:$('#riskAck')?.checked?id:null,relay:fanRequest(id),safety:confirm,confirm:confirm || undefined,shutdown:true})
     }
     case 'confirmMirror': {
       if(state.preview?.danger&&!$('#mirrorSafety')?.checked) throw Error('请先确认大批量移除。')

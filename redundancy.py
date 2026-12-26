@@ -8,6 +8,7 @@ import folder_store as fs
 import migration as mg
 import mesh
 import replicas as rp
+import photo_safety
 
 
 def record(c,member):
@@ -30,6 +31,7 @@ def inspect(c,data):
     members=mesh.group(c,keys)
     local=[rp.path_of(m) for m in members]
     states=[mesh.valid(m) for m in members]
+    goals=photo_safety.goals(c,states[0]['device'])[1]
     wanted=data.get('copies',2)
     pct=data.get('percent',5)
     b.check(wanted in (2,3,4,5) and pct in (5,10,25,100),'请检查份数和巡检比例。')
@@ -42,6 +44,7 @@ def inspect(c,data):
     versions=defaultdict(dict)
     disk_rows=[]
     now=time.time_ns()
+    stale=set()
     for i,(root,m,state) in enumerate(zip(local,members,states)):
         old=previous(c,m).get('results',{})
         checks={}
@@ -58,7 +61,11 @@ def inspect(c,data):
             else:
                 matched=bool(fp and any(rows.get(path)==[info[2],fp] for rows in ledger.values()))
                 checks[name]=[info[2],fp,'通过' if matched else '待检',0]
-        names=sorted(files,key=lambda n:(checks[n][3],n))[:math.ceil(len(files)*pct/100)]
+        # Never-checked items and older epochs get a turn even in large libraries.
+        def priority(n):
+            digest,fp,status,when=checks[n]
+            return (when//(86400*10**9),status not in ('异常','缺失'),-goals.get(digest,0),when,n)
+        names=sorted(files,key=priority)[:math.ceil(len(files)*pct/100)]
         b.notify('phase',label='回读原图 · '+str(root),size=sum(files[n][0] for n in names))
         done=0
         for name in names:
@@ -75,6 +82,8 @@ def inspect(c,data):
         for n,(digest,fp,status,when) in checks.items():
             if fp is None:
                 status='缺失'
+            if not when or now-when>90*86400*10**9:
+                stale.add((n,digest))
             versions[n,digest][i]=(status,fp)
         b.check(mesh.valid(m)['revision']==state['revision'],'巡检期间索引已变化。')
         stamp=time.strftime('%Y-%m-%d %H:%M:%S')
@@ -94,9 +103,11 @@ def inspect(c,data):
         for i in good:
             if all(independent(i,j) for j in verified):
                 verified.append(i)
+        goal=max(wanted,goals.get(digest,0))
         count=len(verified)
         counts[min(count,5)]+=1
         rows.append(dict(path=name,sha=digest[:12],count=count,bad=len(bad),unique=len(result)==1,
+                         goal=goal,stale=(name,digest) in stale,priority=digest in goals,
                          locations=' · '.join(str(local[i])+' '+value[0] for i,value in result.items())))
         if not verified:
             continue
@@ -106,7 +117,7 @@ def inspect(c,data):
         planned=verified.copy()
         for i in [*bad,*[k for k,s in enumerate(states) if name not in s['files']]]:
             # Missing versions must never replace a different managed version.
-            if i not in bad and (len(planned)>=wanted or not all(independent(i,j) for j in planned)):
+            if i not in bad and (len(planned)>=goal or not all(independent(i,j) for j in planned)):
                 continue
             if not independent(i,donor):
                 continue
@@ -125,7 +136,7 @@ def inspect(c,data):
     token=secrets.token_hex(16)
     c.mesh_plan=(token,keys,members,[s['revision'] for s in states],list(plan.items()),set(),[])
     report=dict(id=token,keys=keys,rows=rows,totals=counts,failed=failure,disks=disk_rows,copies=wanted,
-                size=total,items=details,protected=sum(counts[wanted:]),separate=all(separate.values()))
+                size=total,items=details,stale=len(stale),protected=sum(r['count']>=r['goal'] for r in rows),separate=all(separate.values()))
     c.coverage=report
     c.replica_report=None
     return f'巡检完成，{failure} 项缺失或异常。请打开多盘同步中心查看冗余报告。'

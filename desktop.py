@@ -19,6 +19,7 @@ import insights
 import library_view
 import incremental
 import paged_library
+import photo_safety
 import gallery
 import studio
 import previews
@@ -708,7 +709,7 @@ class Controller:
         kind = params.get('kind')
         b.check(kind in ('refresh','scan','backup','verify','restore','test','install',
                          'audit','repair','omissions','duplicates','auto','compare','migrate','replica','relayRetry',
-                         'returnScan','returnPlan','returnWrite','versions','recoverVersions','purge','stats','space','album','mobile','warm','aiRun','aiDownload','exportAlbum','rescue','applyRescue','ruleTest','vaultSave','vaultRestore','vaultCheck'), '无效任务。')
+                         'returnScan','returnPlan','returnWrite','versions','recoverVersions','purge','stats','space','album','mobile','warm','drill','aiRun','aiDownload','exportAlbum','rescue','applyRescue','ruleTest','vaultSave','vaultRestore','vaultCheck'), '无效任务。')
         with self.lock:
             b.check(not self.exiting and not self.busy, '请等待当前任务结束。')
             self.check_location(params)
@@ -778,6 +779,8 @@ class Controller:
                         and p['actions'] and not p['warning'] and p['mode']==self.preview[3].mode
                         and (p.get('mobile') or p['mode']==self.state['mode']),
                         '请先重新扫描，确认待备份清单。')
+                if p.get('risk'):
+                    b.check((params.get('ackRisk')==p['id'] or p.get('danger') and params.get('safety')==p['id']) and not params.get('relay'),'发现批量异常，请核对后单独备份主盘，不允许并行分发。')
                 if p.get('danger'):
                     b.check(params.get('safety')==p['id'],'请再次确认大批量镜像移除。')
                 if p['confirm']:
@@ -1117,6 +1120,8 @@ class Controller:
                 self.exported=(folder,plan['volume'])
                 self.album_plan=None
             return f"已导出并校验 {plan['count']} 个原件，保存到 {folder}"
+        if kind=='drill':
+            return photo_safety.drill(self,params)
         if kind=='warm':
             volume=destinations.check(b.ROOT,self.volume)
             view=self.view_index(b.ROOT,volume)
@@ -1223,6 +1228,7 @@ class Controller:
             self.execute('scan', {})
             device, _, volume, plan = self.preview
             b.check(device == self.auto_device, '手机已更换，跳过自动备份。')
+            b.check(not self.state['preview'].get('risk'),'检测到异常，暂停本次自动备份。请手动扫描并核对。'+self.state['preview'].get('risk',''))
             if not plan.actions:
                 return '自动扫描完成，没有新增或修改。'
             self.backup_with_reconnect(plan, volume)
@@ -1348,6 +1354,7 @@ class Controller:
             with self.lock:
                 self.preview = (device, rows, volume, plan)
                 self.update(preview=dict(id=secrets.token_hex(12), quick=partial,deep=strategy=='deep',localChanges=changed_local,
+                                         risk=photo_safety.risk(plan,changed_local),
                                          scanNote=reason or ('本地文件有变化，已转标准扫描。' if params.get('fallback') else ''), longPaths=long_paths, count=len(delta), size=b.total(delta),
                                          usbBytes=b.total(plan.usb), usbCount=len(plan.usb),
                                          copies=len(plan.copies), renames=len(plan.renames),
@@ -1641,6 +1648,11 @@ class Controller:
                     self.vision=cfg
                     return cfg
                 return vision.api(self.settings.parent,self.vision,report,data)
+        if op=='photoSafety':
+            with self.lock:
+                self.check_location(data)
+                b.check(not self.busy,'请等待当前任务结束。')
+                return photo_safety.detail(self,data)
         if op=='cache':
             with self.lock:
                 self.check_location(data)

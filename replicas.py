@@ -106,7 +106,22 @@ def panel(c,data):
                 history=[{k:e.get(k) for k in ('date','kind','added','changed')} for e in source.get('events',[])[-30:][::-1]])
 
 
+def risk(items):
+    return (sum(r[0] in ('更新并保留旧版','替换并保留旧版') for r in items)>=50
+            or any(r[1].lower().endswith(('.locked','.encrypted','.crypt','.lockbit','.cryptolocker')) for r in items))
+
+
 def run(c,data):
+    report=getattr(c,'replica_report',None)
+    if data['mode'] in ('apply','distribute') and report and report.get('risk'):
+        b.check(data.get('ackRisk')==report['id'],'同步变化异常，请核对后再次确认。')
+    result=perform(c,data)
+    if data['mode'] in ('mesh','preview'):
+        c.replica_report['risk']=risk(c.replica_report['items'])
+    return result
+
+
+def perform(c,data):
     mode=data['mode']
     if mode=='inspect':
         import redundancy

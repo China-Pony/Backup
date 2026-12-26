@@ -288,7 +288,7 @@ function captureDialog(){
   if($('#library'))frame.library={library,libRows,libPage,selected:new Set(selected)}
   if($('#vaultPath')&&!$('#vaultPassword'))frame.vault=true
   if($('#pcPicker'))frame.pc={pcFolder,pcDrives,comparing}
-  if($('#visionPanel,#collectionTree,[data-act=mobileDiff]'))frame.album=state.album
+  if($('#visionPanel,#collectionTree,[data-act=mobileDiff],#largePhoto,#sliceImage'))frame.album=state.album
   return frame
 }
 function dialogBackLabel(){

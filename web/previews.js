@@ -293,7 +293,7 @@ async function sliceAction(act,i){
   if(act==='pageOpen'){
     const [name,bytes]=album.items[i]
     showDialog('原件预览',`<div id="sliceImage" class="slice-image"></div><p class="photo-path">${esc(name)} · ${size(bytes)}</p>
-      <div class="actions">${button('close','返回快览')}${i?button('pageOpen','上一项','secondary','','data-i="'+(i-1)+'"'):''}
+      <div class="actions">${button('close','返回快览')}${button('guardPhoto','副本与保护目标','link','shield','data-i="'+i+'"')}${i?button('pageOpen','上一项','secondary','','data-i="'+(i-1)+'"'):''}
       ${i+1<album.items.length?button('pageOpen','下一项','secondary','','data-i="'+(i+1)+'"'):''}</div>`)
     const box=$('#sliceImage')
     if(album.kinds[i]==='视频')return fillPhoto(box,i,true)

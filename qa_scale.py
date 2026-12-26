@@ -6,6 +6,7 @@ from unittest.mock import patch
 import backup as b
 import incremental as inc
 import paged_library
+import photo_safety
 from types import SimpleNamespace
 
 
@@ -29,6 +30,9 @@ def run(n):
             files[f'DCIM/{i}/IMG_{i}.jpg'][0]+=1
         state['revision']='v2'
         measure('20 changes',lambda:inc.record(path,state,time.time(),'v1',[f'DCIM/{i}/IMG_{i}.jpg' for i in range(20)]))
+        local={n:[v[0],v[3]] for n,v in files.items()}
+        plan=SimpleNamespace(state=state,local=local,delta=[],new=0,absent=[],missing=[])
+        assert not measure('metadata risk',lambda:photo_safety.risk(plan,inc.track(plan)))
         view=SimpleNamespace(state=state,key=('benchmark','volume','v2'),volume='volume',check_current=lambda:None)
         query=lambda opts:paged_library.page(Path(tmp)/'settings.json',view,opts)
         assert len(measure('first page',lambda:query({}))['items'])==60
