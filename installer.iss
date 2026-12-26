@@ -19,6 +19,7 @@ CloseApplications=no
 RestartApplications=no
 UninstallDisplayIcon={app}\Backup.exe
 WizardStyle=modern
+SetupIconFile=web\logo.ico
 
 [Files]
 Source: "{#Bundle}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion

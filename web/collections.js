@@ -15,12 +15,37 @@ function collectionRows(){
   for(let i=0;i<album.items.length;i++) if(!skip?.has(i)) rows.push(i)
   return rows
 }
+let rangeStart=null,photoRangeKey='',photoRangeAnalysis=null,filteredSelection=null,hiddenPicks=0
+function canFilterPicks(){
+  return album.canCollect&&!album.collectionError
+}
+// Resolve the range against this result order, never against the database row order.
+document.addEventListener('click',event=>{
+  const el=event.target
+  if(el.matches('input[data-pick]')) el.dataset.range=event.shiftKey?'1':'0'
+},true)
+function pickRange(el){
+  const id=+el.dataset.pick
+  if(el.dataset.range==='1'&&rangeStart!=null){
+    const first=photoRows.indexOf(rangeStart),last=photoRows.indexOf(id)
+    if(first>=0&&last>=0){
+      for(let n=Math.min(first,last);n<=Math.max(first,last);n++)
+        setPicked(photoRows[n],el.checked)
+      return
+    }
+  }
+  rangeStart=id
+  setPicked(id,el.checked)
+}
 function resetPicked(){
+  rangeStart=null
+  hiddenPicks=0
   picked.clear()
   pickedBytes=0
 }
 function setPicked(i,on){
   if(picked.has(i)===on) return
+  if(filteredSelection&&!filteredSelection.has(i))hiddenPicks+=on?1:-1
   if(on) picked.add(i)
   else picked.delete(i)
   scheduleDraft()
@@ -62,7 +87,7 @@ function collectionShelf(){
       ${button('exportCollection','导出整个相册','primary','down',active.rows.length&&!active.missing.length?'':'disabled')}</div></div>
       ${active.missing.length?`<div class="alert error"><span class="grow">${num(active.missing.length)} 个原件缺失、已变化或无法唯一定位，暂不能整册导出。</span>${button('missingMembers','检查引用')}</div>`:''}
       ${!active.rows.length?'<p class="sub">点击「添加照片和视频」，从当前备份中挑选。</p>':''}`
-      :'<p class="sub">点击放大，勾选后加入相册。仅记录引用，不改动原件。</p>'}
+      :'<p class="sub">点击放大，按住 Shift 勾选连续多项。加入相册只记录引用。</p>'}
   </section>`
 }
 function selectionBar(){
@@ -73,11 +98,18 @@ function selectionBar(){
     pick.className=on?'primary':'secondary'
     pick.innerHTML=icon('check')+(on?'已勾选':'勾选此项')
   }
+  for(const tile of document.querySelectorAll('#film button'))
+    tile.classList.toggle('selected',picked.has(+tile.dataset.film))
   if(!$('#selectionBar')) return
+  $('#toSelection').textContent=uiLabel('返回已选','Selected')+' · '+num(picked.size)+' ↑'
+  $('#toSelection').hidden=!picked.size||!selectionAbove
+  const hidden=hiddenPicks
   const active=currentCollection()
   const disabled=photoRows.length?'':'disabled'
   $('#selectionBar').innerHTML=`<div class="actions">
     <b aria-live="polite">${picked.size?`已选 ${num(picked.size)} 项 · ${size(pickedBytes)}`:`匹配 ${num(photoRows.length)} 项`}</b>
+    ${hidden?`<span class="pill caution">含 ${num(hidden)} 项筛选外内容</span>`:''}
+    ${picked.size?button('reviewPicks','查看已选','link','photo'):''}
     ${button('pickPage',$('#virtualPane')?'选当前加载区':'选本页','link','',disabled)}
     ${photoRows.length>30?button('pickAll',`选全部匹配 (${num(photoRows.length)})`,'link'):''}
     ${picked.size?button('pickNone','清空选择','link'):''}

@@ -66,11 +66,16 @@ function returnPage(){
   const s=state,r=rtReport?.id===s.returnScan?rtReport:null
   const online=s.connection==='online',model=online?s.phone.model||'已连接手机':'原手机未连接'
   const receipt=rtReceipt?.id===s.returnResult?rtReceipt:null
-  const head=`<section class="panel rt-route">
-    <div class="rt-end">${box('drive')}<div><small>来源 · 电脑备份</small><strong title="${esc(s.destination)}">${esc(s.destination)}</strong></div></div>
+  const writing=s.busy&&s.job?.kind==='returnWrite'
+  const head=`<section class="panel rt-summary">
+  <div class="rt-phase">
+    <h2>${writing?'正在恢复到手机':receipt&&receipt.id!==rtHidden?'恢复结果':r?'选择要恢复的文件':'核对原手机'}</h2>
+    <span class="pill ${receipt&&receipt.id!==rtHidden?'ok':''}">${icon('shield')}${writing?'正在写入已确认的文件':receipt&&receipt.id!==rtHidden?'已生成恢复记录':'确认清单前只读'}</span>
+  </div><div class="rt-route">
+    <div class="rt-end">${illustration('disk')}<div><small>来源 · 电脑备份</small><strong title="${esc(s.destination)}">${esc(s.destination)}</strong></div></div>
     ${icon('arrow')}
-    <div class="rt-end">${box('phone')}<div><small>目标 · 手机原目录</small><strong>${esc(model)}</strong></div></div>
-    ${button('rtScan',r||receipt?'重新检查':'检查手机','secondary','refresh',rtReady()?'':'disabled')}</section>`
+    <div class="rt-end">${illustration('phone')}<div><small>目标 · 手机原目录</small><strong>${esc(model)}</strong></div></div>
+    ${button('rtScan',r||receipt?'重新检查':'检查手机','secondary','refresh',rtReady()?'':'disabled')}</div></section>`
   if(s.busy)return head
   if(receipt&&receipt.id===rtHidden)return head+`<section class="panel between">
     <div><h2>上次恢复</h2><p>已核验 ${num(receipt.completed.length)} / ${num(receipt.count)} 项。重新检查可更新手机清单。</p></div>
@@ -90,7 +95,7 @@ function returnPage(){
     ${r.unfinished.length?`<div class="alert warning"><span class="grow">上次选中的 ${r.unfinished.length} 个文件仍在原路径缺失。</span>${button('rtResume','勾选未完成项','secondary')}</div>`:''}
     <div class="rt-tabs">${rtModes.map((k,i)=>button('rtMode',`${rtStatus[k]||'已选'} <b ${k==='selected'?'id="rtBadge"':''}>${num(counts[k])}</b>`,'','',`data-i="${i}" aria-pressed="${k===f.mode}"`)).join('')}</div>
     <div class="rt-filters">
-      <input type="search" id="rtQuery" data-rt="query" placeholder="按文件名或路径搜索" value="${esc(f.query)}">
+      <input type="search" aria-label="按文件名或路径搜索" id="rtQuery" data-rt="query" placeholder="按文件名或路径搜索" value="${esc(f.query)}">
       <select data-rt="folder" aria-label="原始目录">${rtOptions('全部目录',[...new Set(r.items.map(rtFolder))].sort(),f.folder)}</select>
       <select data-rt="kind" aria-label="媒体类型">${rtOptions('全部类型',['照片','视频','配套文件'],f.kind)}</select>
       <select data-rt="source" aria-label="备份来源">${rtOptions('全部来源',['当前备份','镜像回收区'],f.source)}</select>
@@ -243,9 +248,10 @@ async function rtConfirm(){
   if(p.ids.length!==rtChoice.size||!p.ids.every(i=>rtChoice.has(i)))throw Error('选择已改变，请重新核对。')
   const duplicates=p.ids.filter(i=>rtReport.items[i].status!=='missing').length
   showDialog('核对恢复清单',`<section id="rtConfirm" data-plan="${p.id}" data-report="${p.report}">
-    <div class="rt-destination">${box('phone')}<div><h3>${esc(state.phone.model||'原手机')} · ${num(p.ids.length)} 项 · ${size(p.size)}</h3>
+    <div class="rt-destination">${illustration('phone')}<div><h3>${esc(state.phone.model||'原手机')} · ${num(p.ids.length)} 项 · ${size(p.size)}</h3>
     <p class="sub">手机可用 ${size(p.free)} · 含临时文件及余量需 ${size(p.required)}</p></div></div>
-    <p>电脑原件 SHA-256 校验通过。将按以下路径创建文件，已有文件不覆盖。</p>
+    <p class="alert success">${icon('shield')}电脑原件 SHA-256 校验通过。已有文件不覆盖。</p>
+    <h3>将写入以下手机路径</h3>
     ${duplicates?`<p class="alert warning">${duplicates} 项可能在别处已有副本。继续将额外占用空间。</p>`:''}
     ${rtRelated().size?`<p class="alert warning">另有 ${rtRelated().size} 个同组文件未选中。动态照片、RAW 或编辑信息可能不完整。</p>`:''}
     ${rtList(p.ids)}

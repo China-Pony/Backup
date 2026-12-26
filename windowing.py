@@ -7,7 +7,7 @@ import subprocess
 import threading
 import webbrowser
 
-from task_tools import system
+from task_tools import ICON_PATH, NOTIFY_INIT, system
 
 
 def open_window(url, standalone=True):
@@ -28,8 +28,7 @@ def open_window(url, standalone=True):
 
 SCRIPT="""
 $ErrorActionPreference='Stop'
-Add-Type -AssemblyName System.Windows.Forms
-Add-Type -AssemblyName System.Drawing
+""" + NOTIFY_INIT + """
 $icon=New-Object System.Windows.Forms.NotifyIcon
 $menu=New-Object System.Windows.Forms.ContextMenuStrip
 $timer=New-Object System.Windows.Forms.Timer
@@ -37,7 +36,7 @@ $reader=[System.IO.StreamReader]::new([Console]::OpenStandardInput())
 $stop=$reader.ReadLineAsync()
 try {
     $icon.Text='Backup · 相册备份助手'
-    $icon.Icon=[System.Drawing.SystemIcons]::Application
+    $icon.Icon=$backupIcon
     $open=$menu.Items.Add('打开备份助手')
     $quit=$menu.Items.Add('退出助手')
     $open.add_Click({[Console]::WriteLine('open')})
@@ -70,6 +69,7 @@ class Tray:
         encoded=base64.b64encode(SCRIPT.encode('utf-16le')).decode('ascii')
         self.proc=subprocess.Popen([system('WindowsPowerShell/v1.0/powershell.exe'),'-NoProfile',
                 '-NonInteractive','-STA','-EncodedCommand',encoded],creationflags=subprocess.CREATE_NO_WINDOW,
+                env=dict(os.environ,BACKUP_ICON=ICON_PATH),
                 stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL)
         def receive(pipe,events):
             with pipe:

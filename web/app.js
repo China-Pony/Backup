@@ -4,6 +4,13 @@ const session = /^#[0-9a-f]{64}$/.test(location.hash) ? location.hash.slice(1) :
 sessionStorage.setItem('key', session)
 history.replaceState(null, '', '/')
 const paths = {
+  rail: 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM9 4v16',
+  play: 'M7 4l13 8-13 8Z',
+  up: 'M12 20V4M5 11l7-7 7 7',
+  grid: 'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
+  layers: 'm2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5',
+  bin: 'M4 6h16M9 6V3h6v3M6 6l1 15h10l1-15M10 10v7m4-7v7',
+  fit: 'M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6',
   menu: 'M3 6h18M3 12h18M3 18h18',
   chart: 'M3 3v18h18M7 17v-5m5 5V6m5 11V9',
   home: 'M3 10 12 3l9 7v10H3z M9 20v-7h6v7',
@@ -175,10 +182,7 @@ function showDialog(heading, body, from='') {
   $('#dialog-title').focus({preventScroll:true})
 }
 const close = () => {dialogTrail=[]; $('dialog').close()}
-const introductions={
-  returnPhone:'核对电脑备份中在原路径找不到的文件，选定后再写回原手机。',
-  mobile:'查看手机相册和本地副本，按相册选择同步范围。',settings:'管理外观、窗口和备份偏好。',home:'',phone:'管理 USB 连接，查看手机电量和存储空间。',gallery:'离线浏览当前备份中的照片和视频，预览不会修改原图。',stats:'查看相册占用、备份覆盖率和待备份文件。',history:'查看备份批次、历史版本和回收区。',search:'搜索当前原图和旧版归档，恢复时另存副本。',tools:'检查数据安全、管理副本或调整传输设置。'
-}
+const restoreIntro='核对电脑备份中在原路径找不到的文件，选定后再写回原手机。'
 function openMenu(open) {
   $('aside').classList.toggle('expanded',open)
   $('#menu').setAttribute('aria-expanded',String(open))
@@ -200,7 +204,8 @@ function updatePower(s) {
 }
 function go(next,menu=false) {
   rememberPage(next,menu)
-  if(menu&&next==='tools') toolQuery=''
+  if(menu&&next==='history') { historyPage=0; batchTerm=''; batchKind='all' }
+  if(menu&&next==='tools') { toolQuery=''; toolSection=-1 }
   openMenu(false)
   restorePage=null
   if(next!=='gallery') { mobileScope=''; showGalleryTools=false }
@@ -226,6 +231,9 @@ async function update(op = 'state', data = {}) {
     mobileScope=''
     results = null
     historyPage = offset = 0
+    batchTerm=''
+    batchKind='all'
+    findSerial++
     revision = ''
     if ($('dialog').open && !$('#pcPicker')) close()
   }
@@ -235,6 +243,7 @@ async function update(op = 'state', data = {}) {
     clearGalleryTrail()
     album=null
     nearby.clear()
+    filmCache.clear()
     aiResult=null
     if($('#visionPanel')) close()
     clearTimeout(draftTimer)
@@ -353,8 +362,8 @@ function liveTime(job) {
   if (!['backup','auto'].includes(job.kind) || job.stopping) return ''
   const seconds = job.remaining
   let text = job.waiting ? `第 ${job.retries} 次重连 · 请接回原手机并解锁（等待 ${job.waitSeconds} 秒）` : '正在估算整次备份时间…'
-  if (seconds === null) text = '等待进度更新，暂时无法估算'
-  if (Number.isFinite(seconds)) {
+  if (!job.waiting&&seconds === null) text = '等待进度更新，暂时无法估算'
+  if (!job.waiting&&Number.isFinite(seconds)) {
     const rounded = seconds >= 60 ? Math.ceil(seconds / 60) * 60 : seconds
     text = `整次备份还需约 <strong>${duration(rounded)}</strong>`
     if (seconds >= 60) text += `<span>预计 ${finishTime(seconds)} 完成</span>`
@@ -364,7 +373,8 @@ function liveTime(job) {
 }
 function renderStorage(disk) {
   const title = `<div class="between"><div class="label">${icon('drive')}磁盘 ${esc(state.drive)}</div>
-    ${button('changeDrive', '更改', 'link', '', disabled())}</div>`
+    ${button('changeDrive',esc(uiLabel('更改','Change')), 'link', '', `${disabled()} title="${esc(state.drive)} · ${routeSpace(disk)}"`)}
+    <button class="mini-drive" data-act="changeDrive" ${disabled()} title="${esc(state.drive)} · ${routeSpace(disk)}" aria-label="${esc(state.drive)} · ${routeSpace(disk)}">${icon('drive')}<span>${esc(state.drive)}</span></button></div>`
   const readout=title + (disk
     ? `<progress class="${disk.free < 20e9 ? 'low' : ''}" max="${disk.total}" value="${disk.total - disk.free}" aria-label="磁盘已用量"></progress>
        <strong>${gib(disk.free)} 可用</strong><small>总容量 ${gib(disk.total)} · 已用 ${Math.round((1-disk.free/disk.total)*100)}%</small>`
@@ -375,6 +385,7 @@ function renderStorage(disk) {
   }
   const free = $('#pc-free')
   if (free) free.textContent = disk ? gib(disk.free) : '—'
+  if($('#routeFree')) $('#routeFree').textContent=routeSpace(disk)
 }
 const systemDark=window.matchMedia('(prefers-color-scheme: dark)')
 function applyTheme(){
@@ -395,7 +406,8 @@ function paint() {
   $('#status').dataset.act = 'phone'
   $('[data-act="refresh"]').disabled = s.busy
   $('h1').textContent = title[view]
-  $('#intro').textContent=introductions[view]
+  $('#intro').textContent=view==='returnPhone'?restoreIntro:''
+  if(!revision||$('#page').dataset.view!==view) labelWorkspace()
   $('#page').dataset.view=view
   drawPageBack()
   updatePower(s)
@@ -431,18 +443,24 @@ function paint() {
     noticeMarkup=notices
   }
   if (s.busy && j.kind !== 'refresh') {
-    const pct = Math.min(100, Math.floor((j.done / Math.max(1, j.size)) * 100))
+    const pct = j.size?Math.max(0,Math.min(100,Math.floor(((j.done||0)/j.size)*100))):0
+    updateMiniJob(j,pct)
     const focusedStop=document.activeElement?.dataset.act==='stop'
     const transferring=['backup','auto'].includes(j.kind)
     const waiting=['relayRetry','replica','verify','migrate','compare','audit','versions','recoverVersions','restore','purge','album','aiRun','aiDownload','exportAlbum'].includes(j.kind)?'正在处理本地文件':'请保持手机连接'
     $('#activity').innerHTML =
-      `<div class="panel"><div class="between"><h2>${esc(j.label)}</h2>${button('stop', j.kind === 'backup' ? '暂停备份' : j.kind==='aiRun'?'暂停分析':'停止任务', 'danger', '', j.stopping ? 'disabled' : '')}</div>
+      `<div class="panel job${j.waiting?' job-waiting':''}"><div class="between"><div class="job-name">${box(j.waiting?'cable':'speed')}<div class="grow"><small>${esc(taskNames[j.kind]||'当前任务')}</small><h2>${esc(j.label)}</h2></div></div>${button('stop', j.kind === 'backup' ? '暂停备份' : j.kind==='aiRun'?'暂停分析':'停止任务', 'danger', '', j.stopping ? 'disabled' : '')}</div>
+   ${transferring?`<div class="job-route">${icon('drive')}<span class="end-path">${esc(s.root)}</span></div>`:''}
    <progress aria-label="本阶段进度" max="100" ${j.size ? 'value="' + pct + '"' : ''}></progress><div class="between sub">
-   <span>${transferring || j.kind === 'verify' ? `第 ${j.index} / ${j.count} 包　` : ''}${['album','aiRun'].includes(j.kind)?(j.size?num(j.done)+' / '+num(j.size)+' 张':'读取本地照片'):j.size ? size(Math.min(j.done, j.size)) + ' / ' + size(j.size) : waiting}</span>
-   <b>${j.size ? (j.speed ? size(j.speed) + '/s　' : '') + pct + '%' : ''}</b></div>${liveTime(j)}
+   <span>${(transferring || j.kind === 'verify')&&j.index&&j.count ? `第 ${j.index} / ${j.count} 包　` : ''}${['album','aiRun'].includes(j.kind)?(j.size?num(j.done)+' / '+num(j.size)+' 张':'读取本地照片'):j.size ? size(Math.min(j.done, j.size)) + ' / ' + size(j.size) : waiting}</span>
+   <b>${j.size ? (!transferring&&j.speed ? size(j.speed) + '/s　' : '') + pct + '%' : ''}</b></div>${stageChart(j)}${liveTime(j)}
    ${transferring ? `<p class="checkpoint">${icon('shield')}${j.saved ? '本包断点已保存 ' + size(j.saved) : '自动保存断点'} · 中断后可重新扫描续传</p>` : ''}</div>`
     if (focusedStop) $('[data-act=stop]').focus({preventScroll:true})
-  } else $('#activity').replaceChildren()
+  } else {
+    $('#activity').replaceChildren()
+    $('#miniJob').hidden=true
+    speedTrace=null
+  }
   const rev = JSON.stringify([
     view,
     s.connection,
@@ -472,18 +490,52 @@ function paint() {
   const active=document.activeElement
   const focused = $('#page').contains(active) && active.id && active.id!=='page' ? active.id : ''
   const val = $('#query')?.value
+  const keepIndexInfo=$('.index-info')?.open
+  const showChosen=$('.chosen-albums')?.open
   const expanded = $('.preview details')?.open && $('.preview')?.dataset.preview===s.preview?.id
   $('#page').innerHTML = { home, phone, returnPhone:returnPage, history: historyView, search: searchView, tools, settings:settingsPage, stats:statsPage, gallery:galleryPage, mobile:mobilePage }[view]()
   if(view==='tools') filterTools()
   if(view==='returnPhone')drawReturn()
   else rtObserver?.disconnect()
-  if (view==='gallery') drawPhotos()
+  if (view==='gallery'&&$('#photos')) drawPhotos()
+  else observeSelection()
   if (view==='mobile') drawMobile()
   else coverObserver?.disconnect()
+  if(keepIndexInfo&&$('.index-info')) $('.index-info').open=true
+  if(showChosen&&$('.chosen-albums')) $('.chosen-albums').open=true
   if (keepPower && $('#shutdown')) $('#shutdown').checked=true
   if (expanded && $('.preview details')) $('.preview details').open=true
   if (val!=null && $('#query')) $('#query').value=val
   if (focused) document.getElementById(focused)?.focus({preventScroll:true})
+}
+const illustration=kind=>`<img alt="" class="hardware" src="/media.svg#${kind}" width="160" height="148">`
+const routeSpace=disk=>disk?gib(disk.free)+uiLabel(' 可用',' available'):uiLabel('暂时无法读取磁盘空间','Space unavailable')
+function routeEndpoints(){
+  const s=state,linked=s.connection==='online'
+  const names=s.roots.map(sourceName)
+  const target=s.destination?.split(/[\\/]/).filter(Boolean).pop()||s.drive
+  const model=linked?(s.phone.model||'Android 手机'):'等待连接手机'
+  return `<div class="endpoints">
+    <button class="endpoint" data-act="choose" title="${esc(names.join('、'))}" ${disabled()}>
+      ${illustration('phone')}
+      <span class="end-info">
+        <small>${uiLabel('来源','Source')} · ${linked?(s.wireless?'Wi-Fi':'USB'):esc(statusNames[s.connection])}</small>
+        <strong>${esc(model)}</strong>
+        <span class="end-path">${names.length?esc(names.slice(0,3).join('、')+(names.length>3?' …':'')):'未选择目录'}</span>
+        <span class="end-edit">${icon('folder')}${uiLabel('选择目录','Folders')} · ${num(names.length)}${icon('more')}</span>
+      </span>
+    </button>
+    <div class="flow" aria-hidden="true">${icon('arrow')}</div>
+    <button class="endpoint" data-act="destination" title="${esc(s.root)}" ${disabled()}>
+      ${illustration('disk')}
+      <span class="end-info">
+        <small>${uiLabel('目标','Destination')} · ${esc(s.drive)} <span id="routeFree">${routeSpace(s.storage)}</span></small>
+        <strong>${esc(target)}</strong>
+        <span class="end-path">${esc(s.root)}</span>
+        <span class="end-edit">${icon('drive')}<span>更改位置</span>${icon('more')}</span>
+      </span>
+    </button>
+  </div>`
 }
 function hero() {
   const s = state,
@@ -502,28 +554,29 @@ function hero() {
         ? '先配置 ADB 并连接手机，即可将原图和视频备份到电脑。'
         : s.connection==='authorize' ? '解锁手机，在 USB 调试提示中允许这台电脑连接。'
         : '请连接 USB 数据线，解锁手机并允许 USB 调试。'
-  return `<section class="hero"><div class="copy"><div class="label">${icon('phone')}${esc(s.phone.model || (linked?'Android 手机':'等待连接手机'))}</div>
- <h2>${nextStep[s.connection] || (s.resumeHint ? '有未完成的备份' : s.mode === 'mirror' ? '准备镜像备份' : initial ? '准备首次备份' : '准备增量备份')}</h2><p>${text}</p>
- <div class="actions">${button(linked ? 'scan' : paused ? 'resume' : 'guide', linked ? s.resumeHint ? '扫描并检查断点' : '扫描手机' : paused ? '恢复连接' : s.connection === 'missing' ? '配置连接' : '连接指南', 'primary', linked ? 'search' : 'cable', disabled())}
- ${button(linked ? 'choose' : 'phone', linked ? '选择目录' : '手机管理', 'ghost', '', disabled())}</div>
- </div><img alt="" src="/media.svg"></section>`
+  const heading=nextStep[s.connection] || (s.resumeHint ? '有未完成的备份' : s.mode === 'mirror' ? '准备镜像备份' : initial ? '准备首次备份' : '准备增量备份')
+  return `<section class="hero panel">
+    <div class="headline"><div class="grow"><h2>${heading}</h2><p>${text}</p></div>
+      ${s.activity?.backup?`<div class="last-run">${icon('clock')}<span>上次成功备份</span> ${when(s.activity.backup)}</div>`:''}</div>
+    ${routeEndpoints()}
+    <div class="run-bar">
+      <div class="actions">${button('original','原图备份','link','shield')}${button('prefs','传输与通知','link','speed',disabled())}</div>
+      <div class="actions">${linked?'':button('phone','手机管理','secondary','phone')}
+      ${button(linked ? 'scan' : paused ? 'resume' : 'guide', linked ? s.resumeHint ? '扫描并检查断点' : '扫描手机' : paused ? '恢复连接' : s.connection === 'missing' ? '配置连接' : '连接指南', 'primary', linked ? 'search' : 'cable', disabled())}</div>
+    </div>
+  </section>`
 }
 function modes() {
   const mirror = state.mode === 'mirror'
-  const choice = (key, symbol, name, tip) =>
-    `<button class="mode-option" data-act="${key}" aria-pressed="${state.mode === key}" ${disabled()}>
-      ${icon(symbol)}<span><strong>${name}</strong><small>${tip}</small></span>
-      ${state.mode === key ? icon('check') : ''}</button>`
-  return `<section class="modes ${mirror?'mirror':''}"><div class="headline"><h2>备份模式</h2>
-    <div class="actions">${button('current', '当前备份', 'link', 'folder', state.storage?.current ? '' : 'disabled')}
-    ${button('bin', '回收区', 'link', 'archive', state.storage?.recycle ? '' : 'disabled')}</div></div>
+  const choice=(key,symbol,name)=>`<button data-act="${key}" class="mode-option" aria-pressed="${state.mode===key}" ${disabled()}>${icon(symbol)}${name}${state.mode===key?icon('check'):''}</button>`
+  return `<div class="modes${mirror?' mirror':''}"><h3>备份模式</h3>
     <div class="mode-options" role="group" aria-label="备份模式">
-    ${choice('append', 'shield', '只增不删', '传输新增和修改项，保留手机已删的原图。')}
-    ${choice('mirror', 'refresh', '镜像模式', '同步所选目录，多余副本移入回收区。')}
-    </div><p class="sub">${mirror
-      ? '确认后才会移入回收区。逐个核对文件可能较久，手机和未选目录不受影响。'
-      : '原图按手机目录保存，可直接打开。同名文件更新前，旧版本移入回收区。'}</p>
-    ${state.legacy ? '<p class="sub">旧 TAR 归档独立保留。首次生成普通文件夹需要重新传输原件，请核对空间。</p>' : ''}</section>`
+    ${choice('append','shield','只增不删')}${choice('mirror','refresh','镜像模式')}</div>
+    <div class="policy-note">${icon('info')}<div class="grow">
+      <p>${mirror?'同步所选目录，多余副本移入回收区。':'传输新增和修改项，保留手机已删的原图。'}</p>
+      <p>${mirror?'确认后才会移入回收区。逐个核对文件可能较久，手机和未选目录不受影响。':'原图按手机目录保存，可直接打开。同名文件更新前，旧版本移入回收区。'}</p>
+    </div></div>
+    ${state.legacy ? '<p class="alert warning">旧 TAR 归档独立保留。首次生成普通文件夹需要重新传输原件，请核对空间。</p>' : ''}</div>`
 }
 function preview() {
   const p = state.preview
@@ -542,12 +595,12 @@ function preview() {
  ]
    .map(([k, v]) => `<div><p>${k}</p><b>${v}</b></div>`)
    .join('')}</div>
- <div class="transfer-route">${icon('drive')}<span class="grow">保存到 <b>${esc(state.root)}</b></span>${button('destination','更改位置','link','folder',disabled())}</div>
+ <div class="transfer-route">${icon('drive')}<span class="grow">${esc(state.phone?.model||'Android')}　→　<b class="end-path">${esc(state.root)}</b></span>${button('destination','更改位置','link','folder',disabled())}</div>
  ${plannedTime(p)}
  ${p.copies || p.renames ? `<div class="pc-summary"><strong>预计少传 ${size(p.size-p.usbBytes)} 原文件数据</strong>
  <p class="sub">USB 传输 ${num(p.usbCount)} 个 · 本地复制 ${num(p.copies)} 个 · 移动或改名 ${num(p.renames)} 个</p>
  <p class="sub">按 SHA-256 匹配。复制会占用独立空间，移动直接调整路径。预计新增文件占用 ${size(p.size-p.moveBytes)}，不含临时包。</p></div>` : ''}
- <div class="between space"><b>文件与目录变更</b>${button('details','查看全部变更','link','more',disabled())}</div>
+ <div class="between space"><b>文件与目录变更</b><div class="actions">${p.mobile?'':button('choose','选择目录','link','folder',disabled())}${button('details','查看全部变更','link','more',disabled())}</div></div>
  ${p.missing ? `<p class="alert error">有 ${num(p.missing)} 个历史文件在手机和当前备份中都找不到，请查看明细。${mirror ? '确认镜像会清除这些失效记录。' : ''}</p>` : ''}
  ${p.absent || p.prune || p.missing ? `<div class="changes between ${mirror?'warning':''}"><span>${mirror
    ? `${p.renames ? '移动或改名 '+num(p.renames)+' 个 · ' : ''}待移入回收区 ${num(p.remove)} 个文件${p.prune ? ' · 清理 ' + num(p.prune) + ' 个空目录' : ''}`
@@ -566,9 +619,6 @@ function preview() {
  ${p.actions && !state.busy?`<label class="pick"><input type="checkbox" id="shutdown" data-preview="${esc(p.id)}">仅本次备份成功后倒计时 120 秒关机</label><div class="sub">请保持页面打开。当前接收速度${state.limit?'上限 '+state.limit+' MB/s':'不限'}。${button('prefs','传输与通知','link')}</div>`:''}
  <div class="actions space">${button('backup', startLabel, 'primary', 'archive', p.warning || !p.actions || state.busy ? 'disabled' : '')}${button(p.mobile?'mobileAgain':'scan', '重新扫描', 'secondary', 'refresh', disabled())}${p.mobile?button('mobile','返回手机相册','link'):''}</div></section>`
 }
-function setting(act, sym, color, title, hint) {
-  return `<button class="setting" data-act="${act}" ${disabled()}>${box(sym, color)}<div class="grow"><h3>${title}</h3><p>${esc(hint)}</p></div>${icon('more')}</button>`
-}
 function home() {
   const s=state
   const collapsed=s.preview&&hiddenPreview===s.preview.id
@@ -580,44 +630,64 @@ function home() {
   const count=originals.reduce((total,p)=>total+p.count,0)
   const bytes=originals.reduce((total,p)=>total+p.size,0)
   return resume + top + welcome + `<div class="overview"><section class="panel route">
-    <div class="headline"><h2>备份设置</h2>${button('original','原图备份','pill','info')}</div>
-    <div class="route-grid">
-      ${setting('choose','phone','blue','手机目录 · '+s.roots.length+' 个',s.roots.slice(0,3).map(sourceName).join('、')+(s.roots.length>3?' 等':'')+'（含子目录）')}
-      ${setting('destination','folder','gold','保存位置 · '+esc(s.drive),s.root)}
-      ${setting('checks','shield','mint','完整性校验',checkLabel())}
-      <div class="setting automation">${box('clock','violet')}<div class="grow">
-      ${button('autoSettings','自动备份与提醒','plain','more','title="设置自动备份与提醒"')}
-      <p>${esc(s.autoNote || (s.automatic?(s.interval?'重连或每 '+s.interval+' 小时':'启动或重连时执行'):'可单独开启备份提醒'))}</p></div>${autoSwitch()}</div>
-    </div>
+    <div class="headline"><h2>备份设置</h2>${button('policyPanel','备份策略','link','sliders',disabled())}</div>
     ${modes()}
+    <button class="setting" data-act="checks" ${disabled()}>${icon('shield')}<span class="grow">完整性校验</span><span class="sub">${checkLabel()}</span>${icon('more')}</button>
+    <div class="setting automation">${icon('clock')}<div class="grow">
+      ${button('autoSettings','自动备份与提醒','plain','more','title="设置自动备份与提醒" '+disabled())}
+      <p>${esc(s.autoNote || (s.automatic?(s.interval?'重连或每 '+s.interval+' 小时':'启动或重连时执行'):'可单独开启备份提醒'))}</p></div>${autoSwitch()}</div>
     </section>
     <section class="panel history">
-    <div class="headline"><h2>当前备份库</h2>${button('open', '打开目录', 'link', 'folder', s.storage?.exists ? '' : 'disabled')}</div>
+    <div class="headline"><h2>当前备份库</h2>${button('gallery','照片浏览','link','photo',disabled())}</div>
     <div class="totals">
-      <div><small>已收录文件</small><strong>${num(count)}</strong></div>
-      <div><small>文件大小</small><strong>${size(bytes)}</strong></div>
+      <div><small>已收录文件</small><strong>${s.problem||!s.storage?'—':num(count)}</strong></div>
+      <div><small>文件大小</small><strong>${s.problem||!s.storage?'—':size(bytes)}</strong></div>
     </div>
     ${s.legacy?'<small>统计不含旧版 TAR 归档。</small>':''}
+    <div class="actions library-links">
+      ${button('open','打开目录','link','folder',s.storage?.exists?'':'disabled')}
+      ${button('current','当前备份','link','layers',s.storage?.current?'':'disabled')}
+      ${button('bin','回收区','link','bin',s.storage?.recycle?'':'disabled')}
+    </div>
     <div class="headline"><h3>最近备份</h3>${button('history','全部记录','link','more')}</div>
-    ${s.packs.length?s.packs.slice(0,3).map(p=>entry(p,true)).join(''):empty('暂无备份记录','完成首次备份后，这里会显示已保存原图的批次。')}</section></div>`
+    ${s.packs.length?s.packs.slice(0,2).map(p=>entry(p,true)).join(''):empty('暂无备份记录','完成首次备份后，这里会显示已保存原图的批次。')}</section></div>`
 }
 function entry(p, compact = false) {
   return `<div class="entry">${box('archive', '')}<div class="grow"><h3>${esc(p.name)}</h3><p>${esc(date(p.date))} · ${num(p.count)} 个文件</p></div>
  <div class="meta"><span class="num">${size(p.size)}</span>
- ${compact ? '' : `<small>${p.strict ? '已核对原件' : p.checked ? '已回读校验' : '已记录摘要'}</small>${button('one', '校验', 'link', 'shield', `data-i="${p.id}" ${disabled()}`)}`}</div></div>`
+ ${compact ? '' : `<small class="pill ${p.strict||p.checked?'ok':''}">${p.strict ? '已核对原件' : p.checked ? '已回读校验' : '已记录摘要'}</small>${button('one', '校验', 'link', 'shield', `data-i="${p.id}" ${disabled()}`)}`}</div></div>`
+}
+let batchTerm='',batchKind='all'
+function batchList(){
+  const term=batchTerm.trim().toLowerCase()
+  const matches=state.packs.filter(p=>
+    (batchKind==='all'||(batchKind==='folders'&&p.native)||(batchKind==='archive'&&!p.native)||
+     (batchKind==='checked'&&(p.strict||p.checked))||(batchKind==='recorded'&&!p.strict&&!p.checked))&&
+    (!term||[p.name,date(p.date)].some(v=>v.toLowerCase().includes(term))))
+  if(historyPage>=matches.length||historyPage<0)historyPage=0
+  if(!matches.length)return empty('没有匹配的批次','换个日期或批次名试试。')+button('allBatches','清空筛选','secondary')
+  return `<div class="batch-count between"><small>${num(matches.length)} / ${num(state.packs.length)} 个批次</small>
+     ${term||batchKind!=='all'?button('allBatches','清空筛选','link','close'):''}</div>
+     ${matches.slice(historyPage,historyPage+15).map(p=>entry(p)).join('')}
+     ${paging(historyPage,matches.length,15)}`
+}
+function drawBatches(){
+  batchTerm=$('#batchTerm').value
+  batchKind=$('#batchKind').value
+  historyPage=0
+  $('#batchList').innerHTML=batchList()
 }
 function historyView() {
-  const packs = state.packs
-  return `<section class="panel space"><div class="headline"><h2>备份批次 · ${packs.length}</h2>${button('open', '打开目录', 'secondary', 'folder', state.storage?.exists ? '' : 'disabled')}</div>
- ${
-   packs.length
-     ? `<p>按写入批次列出当前原图和旧版归档。被替换或移出的文件可在回收区查找。</p>
- ${packs
-   .slice(historyPage, historyPage + 15)
-   .map((p) => entry(p))
-   .join('')}${paging(historyPage, packs.length, 15)}`
-     : empty('暂无备份记录', '连接手机并完成首次备份后再来查看。')
- }</section>`+libraryTools()
+  const packs=state.packs
+  return `<div class="records"><section class="panel"><div class="headline"><h2>备份批次</h2>${button('open','打开目录','secondary','folder',state.storage?.exists?'':'disabled')}</div>
+    ${packs.length?`<p>批次按写入时间排列。被替换或移出的文件可在回收区查找。</p>
+      <div class="searchbar space">
+        <input type="search" id="batchTerm" placeholder="${uiLabel('批次名称或日期，如 2026-06','Batch name or date')}" aria-label="${uiLabel('查找批次','Search batches')}" value="${esc(batchTerm)}">
+        ${selectList('batchKind','筛选批次',[['all','全部批次'],['folders','当前原图'],['archive','旧版归档'],['checked','已回读或核对原件'],['recorded','仅记录摘要']],batchKind)}
+      </div>
+      <div id="batchList">${batchList()}</div>`:
+      empty('暂无备份记录','连接手机并完成首次备份后再来查看。')}
+    </section>${libraryTools()}</div>`
 }
 function paging(start, total, step) {
   return total <= step
@@ -627,13 +697,16 @@ function paging(start, total, step) {
 const searchRoots=()=>state.roots.filter(r=>r!=='.'&&r.length<256).slice(0,6)
 function searchView() {
   const roots=searchRoots()
-  return `<section class="panel recovery"><div class="headline"><h2>查找文件</h2><div class="actions">
+  return `<section class="panel recovery${results?'':' search-start'}">
+ <div class="headline"><h2>查找文件</h2><div class="actions">
  ${button('returnPhone','恢复到手机','link','phone')}
  ${button('bin', '打开回收区查找旧版本', 'link', 'archive', state.storage?.recycle ? '' : 'disabled')}
- </div></div><form class="searchbar" id="find"><input type="search" id="query" placeholder="输入文件名或目录，例如 IMG_2026、DCIM/Camera" aria-label="搜索文件名或目录" value="${esc(query)}" required maxlength="256">
+ </div></div>
+ ${results?'':`<div class="search-welcome">${illustration('prints')}<h2>查找照片和视频</h2><p>搜索当前原图和旧版归档，恢复时另存副本。</p></div>`}
+ <form class="searchbar" id="find"><input type="search" id="query" placeholder="输入文件名或目录，例如 IMG_2026、DCIM/Camera" aria-label="搜索文件名或目录" value="${esc(query)}" required maxlength="256">
  <button class="primary">${icon('search')}查找</button></form>
  ${roots.length?`<div class="actions quick-roots"><small>按目录名查找</small>${roots.map((r,i)=>button('findRoot',esc(r),'chip','folder',`data-i="${i}"`)).join('')}</div>`:''}
- ${results&&!results.total?empty('没有匹配的文件','试试部分文件名，或从回收区查找移出的版本。'):results ? `<small>找到 ${num(results.total)} 个版本，按备份时间倒序排列</small>${results.hits.map((h, i) => `<div class="entry">${box('photo', 'blue')}<div class="grow"><h3>${esc(h.name)}</h3><p>${esc(date(h.date))} · ${esc(h.archive)} · ${size(h.size)}</p></div>${button('restore', '恢复', 'link', 'down', `data-i="${i}" ${disabled()}`)}</div>`).join('')}${paging(offset, results.total, 25)}` : empty('查找照片和视频', '无需连接手机，也能查找电脑中已备份的文件。')}</section>`
+ ${results&&!results.total?empty('没有匹配的文件','试试部分文件名，或从回收区查找移出的版本。'):results ? `<small>找到 ${num(results.total)} 个版本，按备份时间倒序排列</small>${results.hits.map((h, i) => `<div class="entry">${box('photo', 'blue')}<div class="grow"><h3>${esc(h.name)}</h3><p>${esc(date(h.date))} · ${esc(h.archive)} · ${size(h.size)}</p></div>${button('restore', '恢复', 'link', 'down', `data-i="${i}" ${disabled()}`)}</div>`).join('')}${paging(offset, results.total, 25)}` : ''}</section>`
 }
 
 function toolRow(sym, heading, desc, buttons) {
@@ -645,21 +718,12 @@ function phone() {
     online = s.connection === 'online'
   const meter=(label,value,max)=>value!=null&&max>0
     ? `<progress aria-label="${label}" max="${max}" value="${value}" class="${value/max<.15?'low':''}"></progress>` : ''
-  return `<section class="panel device"><div class="headline"><h2>${s.wireless?'无线设备':'USB 设备'}</h2>${button('wirelessPanel','无线连接','secondary','phone',disabled())}</div>
- ${toolRow(
-   'phone',
-   esc(p.model || p.brand || 'Android 手机'),
-   online
-     ? [p.brand,s.wireless?'已通过 Wi-Fi 连接':'已通过 USB 连接', p.android ? 'Android ' + p.android : '', p.os].filter(Boolean).join(' · ')
-     : s.connectionInfo,
-   button(
-     s.paused ? 'resume' : 'detect',
-     s.paused ? '恢复连接' : '重新检测',
-     'secondary',
-     'refresh',
-     disabled(),
-   ),
- )}
+  return `<section class="panel device">
+  <div class="device-row">${illustration('phone')}<div class="grow"><small>${s.wireless?'无线设备':'USB 设备'}</small>
+  <h2>${esc(p.model||p.brand||'Android 手机')}</h2>
+  <p>${esc(online?[p.brand,s.wireless?'已通过 Wi-Fi 连接':'已通过 USB 连接',p.android?'Android '+p.android:'',p.os].filter(Boolean).join(' · '):s.connectionInfo)}</p></div>
+  <div class="actions">${button('wirelessPanel','无线连接','secondary','phone',disabled())}
+    ${button(s.paused?'resume':'detect',s.paused?'恢复连接':'重新检测','secondary','refresh',disabled())}</div></div>
  ${
    online
      ? `<div class="metrics"><div><p>${icon('battery')}剩余电量</p><b>${p.battery == null ? '—' : p.battery + '%'}</b>${meter('剩余电量',p.battery,100)}<small>${p.battery == null ? '' : p.charging ? '充电中或已充满' : '未充电'}</small></div>
@@ -711,6 +775,26 @@ function libraryTools(multiDisk=false) {
 let photoFilter='',groupByPhoto=new Map()
 let album, photoRows=[], previewRows=[], photoStart=0, photoQ='', photoMonth='', photoOrder='new', photoIndex=0
 let showGalleryTools=false
+const gridSizes=[110,136,158,196,238,300]
+const storedSize=Number(uiPreference('tile',2))
+let gridSize=Number.isInteger(storedSize)&&gridSizes[storedSize]?storedSize:2
+function applyGridSize(){
+  const area=$('#photos')
+  if(!area) return
+  area.style.setProperty('--thumb',gridSizes[gridSize]+'px')
+  area.dataset.density=gridSize
+  const slider=$('#tileSize')
+  const mode=uiLabel('缩略图大小','Thumbnail size')
+  slider.setAttribute('aria-valuetext',mode+' '+(gridSize+1)+' / '+gridSizes.length)
+  slider.title=slider.getAttribute('aria-valuetext')
+  $('#virtualPane')?.resizeTiles()
+}
+document.addEventListener('input',e=>{
+  if(e.target.id!=='tileSize')return
+  gridSize=+e.target.value
+  applyGridSize()
+  uiPreference('tile',2,gridSize)
+})
 function galleryPage() {
   const ready=!state.busy&&state.album&&state.album===album?.id
   const head=`<section class="panel library"><div class="headline"><h2>本地相册</h2>
@@ -755,7 +839,8 @@ function galleryPage() {
     <input id="photoQ" type="search" aria-label="搜索相册" placeholder="文件名、目录、标签或备注" value="${esc(photoQ)}">
     ${selectList('photoMonth','筛选月份',[['','全部月份'],...months.map(m=>[m,m])],photoMonth)}
     ${selectList('photoOrder','照片排序',[['new','最新在前'],['old','最早在前'],['big','最大在前']],photoOrder)}
-    <div id="browseMode"></div></div>
+    <div id="browseMode"></div>
+    <label class="density">${icon('grid')}<input type="range" id="tileSize" aria-label="${uiLabel('缩略图大小','Thumbnail size')}" value="${gridSize}" min="0" max="${gridSizes.length-1}" step="1">${icon('photo')}</label></div>
     <div id="photos"></div></section>`
 }
 function highlightMonth(){
@@ -766,6 +851,13 @@ function drawPhotos() {
   drawPageBack()
   const q=photoQ.toLowerCase().trim()
   const extra=studioMatch()
+  const pane=$('#virtualPane')
+  const filterKey=JSON.stringify([album.id,collectionId,addingId,mobileScope,photoQ,photoOrder,photoFilter,photoMonth])
+  const sameRows=photoRangeKey===filterKey&&photoRangeAnalysis===aiResult
+  const anchor=sameRows?pane?.topTile():0
+  if(!sameRows) rangeStart=null
+  photoRangeKey=filterKey
+  photoRangeAnalysis=aiResult
   const matches=i=>extra(i)||!photoFilter||photoFilter===album.origins[i]||
     (photoFilter==='photos'&&album.kinds[i]==='照片')||(photoFilter==='videos'&&album.kinds[i]==='视频')||
     (photoFilter==='large'&&album.items[i][1]>100000000)||(photoFilter==='similar'&&groupByPhoto.has(i))
@@ -774,14 +866,18 @@ function drawPhotos() {
     album.items[a][2].localeCompare(album.items[b][2])*(photoOrder==='old'?1:-1))
   if(photoFilter==='similar') photoRows.sort((a,b)=>groupByPhoto.get(a)-groupByPhoto.get(b))
   if(aiResult)photoRows.sort((a,b)=>aiResult.rank.get(a)-aiResult.rank.get(b))
+  filteredSelection=(photoRows.length===album.items.length||!canFilterPicks())?null:new Set(photoRows)
+  // Recount on filter changes only. Scrolling a large grid reuses the total.
+  hiddenPicks=0
+  if(filteredSelection)for(const id of picked)if(!filteredSelection.has(id))hiddenPicks++
   if (photoStart>=photoRows.length) photoStart=0
   const virtual=virtualMode??photoRows.length>300
   const page=virtual?[]:photoRows.slice(photoStart,photoStart+30)
-  const canPick=album.canCollect&&!album.collectionError
+  const canPick=canFilterPicks()
   const emptyResult=addingTo()?.rows.length===album.items.length
     ?empty('已全部加入','当前备份中的照片和视频已全部在这个相册里。')
     :empty('没有匹配的照片','尝试更换月份或清空搜索条件。')
-  const top=`<div class="actions">${button('virtualMode',virtual?'切换分页':'连续滚动','link')}<small>${virtual?'连续浏览':'每页 30 项'}</small></div>`
+  const top=button('virtualMode',virtual?'切换分页':'连续滚动','link',virtual?'layers':'grid','aria-pressed="'+String(virtual)+'"')
   $('#browseMode').innerHTML=top
   $('#photos').innerHTML=`${canPick?'<div class="between" id="selectionBar"></div>':''}${photoRows.length||currentCollection()?.rows.length===0?'':emptyResult}<div class="photo-grid">`+
     page.map(tile).join('')+'</div>'+(virtual?'':paging(photoStart,photoRows.length,30).replace('data-act="prev"','data-act="photoPrev"').replace('data-act="next"','data-act="photoNext"'))
@@ -791,12 +887,14 @@ function drawPhotos() {
         <button data-act="photo" data-i="${photoStart+k}" title="${esc(name)}"><span class="photo-box" data-index="${i}">加载中</span>
         <b>${esc(aiResult?.labels?.[i]||'')} ${marker(i)}${photoFilter==='similar'?'第 '+groupByPhoto.get(i)+' 组 · ':''}${esc(name.split('/').pop())}</b><small>${esc(stamp.slice(0,10))} · ${size(n)}${aiFlag(i)}</small></button></div>`
     }
-  if(virtual&&photoRows.length) return mountGrid(tile)
+  applyGridSize()
+  observeSelection()
+  if(virtual&&photoRows.length) return mountGrid(tile,anchor)
   selectionBar()
   loadTiles()
 }
 function loadTiles(){
-  const queue=[...document.querySelectorAll('.photo-box')]
+  const queue=[...document.querySelectorAll('#photos .photo-box')]
   async function load() {
     while(queue.length && queue[0].isConnected) {
       const box=queue.shift()
@@ -834,35 +932,91 @@ async function fillPhoto(box,index,large) {
     if(large){enableZoom(box,index,img);preloadNearby(index)}
   } catch(e) { box.textContent=large?e.message:'无法预览' }
 }
+function filmstrip(index){
+  const start=Math.max(0,Math.min(index-3,previewRows.length-7))
+  return previewRows.slice(start,start+7).map((id,k)=>{
+    const item=album.items[id],n=start+k
+    const label=esc(item[0])
+    return `<button data-act="film" data-i="${n}" data-film="${id}" aria-current="${n===index}" title="${label}" aria-label="${label}">
+      ${icon(album.kinds[id]==='视频'?'play':'photo')}</button>`
+  }).join('')
+}
+// Reuse only a small window of thumbnails while this viewer is open.
+const filmCache=new Map()
+function filmImage(id){
+  const key=album.id+'-'+id
+  if(!filmCache.has(key)){
+    const request=previewData(id,false,true)
+    filmCache.set(key,request)
+    request.catch(()=>{if(filmCache.get(key)===request)filmCache.delete(key)})
+    if(filmCache.size>16)filmCache.delete(filmCache.keys().next().value)
+  }
+  return filmCache.get(key)
+}
+async function loadFilm(){
+  const strip=$('#film')
+  if(!strip) return
+  const pending=Array.from(strip.children)
+  async function next(){
+    while(strip.isConnected&&pending.length){
+      const tile=pending.shift()
+      if(album.kinds[+tile.dataset.film]==='视频') continue
+      try {
+        const r=await filmImage(+tile.dataset.film)
+        if(tile.isConnected&&r.data) tile.replaceChildren(jpeg(r.data))
+      } catch { /* The button remains usable even when this thumbnail is unavailable. */ }
+    }
+  }
+  await Promise.all([next(),next()])
+}
 function lightbox(index) {
   if (index<0 || index>=previewRows.length || state.album!==album?.id) return
   photoIndex=index
   const i=previewRows[index], [name,n,stamp,taken]=album.items[i]
   const video=album.kinds[i]==='视频'
-  showDialog(video?'视频预览':'照片预览',`<div id="largePhoto" class="${video?'':'zoom-stage'}">正在读取…</div>
-   <div class="between photo-controls">${button('backPhoto','上一张','secondary','',index?'':'disabled')}
+  showDialog(video?'视频预览':'照片预览',`<div class="viewer"><div class="viewer-main">
+    <div id="largePhoto" class="${video?'':'zoom-stage'}">正在读取…</div>
+   <div class="between photo-controls">${button('backPhoto','上一张','secondary','back',index?'':'disabled')}
    <small>${index+1} / ${previewRows.length}</small>
-   ${button('forwardPhoto','下一张','secondary','',index+1<previewRows.length?'':'disabled')}
+   ${button('forwardPhoto','下一张','secondary','more',index+1<previewRows.length?'':'disabled')}
    ${album.canCollect&&!album.collectionError?button('pickLarge','勾选此项','secondary','',`data-i="${i}"`) :''}</div>
    ${video?'':`<div class="actions zoom-tools"><button class="secondary" id="zoomOut" aria-label="缩小" disabled>−</button>
      <small id="zoomLevel"></small><button class="secondary" id="zoomIn" aria-label="放大" disabled>＋</button>
      <button class="link" id="zoomNative" disabled>100%</button><button class="link" id="zoomFit" disabled>适应窗口</button>
      <small>滚轮或双击缩放，拖动查看细节</small></div>`}
+   ${previewRows.length>1?'<div id="film">'+filmstrip(index)+'</div>':''}
+   </div><div class="inspector"><h3>${icon(video?'archive':'photo')}${video?'视频信息':'照片信息'}</h3>
    <p class="photo-path">${marker(i)} ${esc(name)} ${esc(markOf(i).tags||'')} ${esc(markOf(i).note||'')}</p>
    ${album.pairs?.[i]?`<details><summary>关联文件（最多显示 50 项）</summary>${album.pairs[i].map(f=>`<p class="photo-path">${esc(f)}</p>`).join('')}</details>`:''}
    <p class="sub">${taken?'拍摄':'修改'}时间 ${esc(stamp)} · ${size(n)}</p>
    ${video?'':`<div id="aiImage">${button('aiDetail','查看本地分析详情','link','',`data-i="${i}"`)}</div>`}
    ${video?'':'<details id="exif"><summary>EXIF 与图片信息</summary><div>读取中…</div></details>'}
-   `)
+   <div class="viewer-keys">
+     <div><kbd>←</kbd><kbd>→</kbd> <span>切换文件</span></div>
+     ${album.canCollect&&!album.collectionError?'<div><kbd>P</kbd> <span>勾选或取消</span></div>':''}
+     ${video?'':'<div><kbd>Z</kbd> <span>原大 / 适应</span></div>'}
+     <div><kbd>Esc</kbd> <span>返回</span></div>
+   </div></div></div>`)
   selectionBar()
   fillPhoto($('#largePhoto'),i,true)
+  loadFilm()
   const detail=$('#exif div')
   if(detail) call('exif',{id:album.id,index:i}).then(r=>{
     detail.innerHTML=r.rows.map(([key,value])=>`<div class="entry"><small>${esc(key)}</small><b>${esc(value)}</b></div>`).join('')
   }).catch(e=>{detail.textContent=e.message})
 }
 document.addEventListener('keydown',e=>{
-  if (!e.defaultPrevented && !e.altKey && $('#largePhoto') && e.target.tagName!=='VIDEO' && ['ArrowLeft','ArrowRight'].includes(e.key)) {
+  if(e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||e.isComposing||!$('dialog[open] #largePhoto')||
+     e.target.closest('input,textarea,select,video,[contenteditable=true]'))return
+  if(!e.repeat&&e.key.toLowerCase()==='p'){
+    e.preventDefault()
+    $('[data-act=pickLarge]')?.click()
+  }
+  if(!e.repeat&&e.key.toLowerCase()==='z'){
+    e.preventDefault()
+    $('#largePhoto.enlarged')?$('#zoomFit')?.click():$('#zoomNative')?.click()
+  }
+  if (['ArrowLeft','ArrowRight'].includes(e.key)) {
     e.preventDefault()
     lightbox(photoIndex+(e.key==='ArrowLeft'?-1:1))
   }
@@ -936,7 +1090,12 @@ async function checkRelease(manual){
 function settingsPage(){
   const s=state
   return `<div class="tool-grid settings"><section class="panel"><h2>外观与窗口</h2>
-    ${toolRow('photo','界面主题','所选主题会保存在本机。',selectList('theme','界面主题',[['system','跟随系统'],['light','浅色'],['dark','深色']],s.theme))}
+    <fieldset class="themes"><legend>界面主题</legend>
+      ${[['system','跟随系统'],['light','浅色'],['dark','深色']].map(([key,name])=>`<label>
+        <span class="swatch swatch-${key}" aria-hidden="true"><i></i></span>
+        <span><input type="radio" name="scheme" id="theme-${key}" value="${key}" ${s.theme===key?'checked':''}>${name}</span>
+      </label>`).join('')}
+    </fieldset>
     <label class="pick"><input id="standalone" type="checkbox" ${s.standalone?'checked':''}>优先使用 WebView2 原生窗口</label>
     <p class="sub">下次启动时生效。原生窗口不可用时改用默认浏览器。</p>
     <label class="pick"><input id="tray" type="checkbox" ${s.tray?'checked':''}>关闭窗口后继续在系统托盘运行</label>
@@ -956,7 +1115,12 @@ function settingsPage(){
 }
 document.addEventListener('change',async e=>{
   const el=e.target
-  if(!['theme','standalone','tray','language','updates'].includes(el.id)) return
+  if(el.name==='scheme'){
+    try { await action('appearance',{theme:el.value}) }
+    catch(err){revision='';paint();toast(err.message)}
+    return
+  }
+  if(!['standalone','tray','language','updates'].includes(el.id)) return
   try { await action('appearance',{[el.id]:el.tagName==='SELECT'?el.value:el.checked}); if(el.id==='language') location.reload() }
   catch(err){revision='';paint();toast(err.message)}
 })
@@ -996,26 +1160,37 @@ function manualBackup(preview,confirm) {
   close()
   return start('backup',{preview,confirm,safety:confirm,shutdown:false,relay:fanRequest(preview)})
 }
-let toolQuery=''
+let toolQuery='',toolSection=-1
 function filterTools(){
   const input=$('#toolQuery')
   if(!input) return
   toolQuery=input.value
   const term=toolQuery.trim().toLocaleLowerCase()
   const grid=$('#toolGrid')
+  const tabs=$('#toolTabs')
+  if(!tabs.children.length){
+    const labels=['全部工具',...Array.from(grid.children,section=>section.querySelector('h2').textContent)]
+    tabs.innerHTML=labels.map((label,i)=>button('toolSection',esc(label),'','',`data-i="${i-1}"`)).join('')
+  }
+  for(const tab of tabs.children) tab.setAttribute('aria-pressed',String(+tab.dataset.i===toolSection))
+  const keys=el=>{
+    const name=el.textContent
+    return [name,enLabels[name]||''].join(' ').toLocaleLowerCase()
+  }
   let total=0
-  for(const section of grid.children){
-    const group=section.querySelector('h2').textContent.toLocaleLowerCase()
+  for(const [i,section] of Array.from(grid.children).entries()){
+    const group=keys(section.querySelector('h2'))
     let matches=0
     for(const row of section.querySelectorAll('.toolsRow')){
-      row.hidden=!group.includes(term)&&!row.textContent.toLocaleLowerCase().includes(term)
+      row.hidden=(toolSection!==-1&&i!==toolSection)||
+        (!group.includes(term)&&!keys(row.querySelector('h3')).includes(term)&&!row.textContent.toLocaleLowerCase().includes(term))
       if(!row.hidden) matches++
     }
     total+=matches
     section.hidden=!matches
   }
   grid.hidden=!total
-  grid.classList.toggle('filtered',!!term)
+  grid.classList.toggle('filtered',!!term||toolSection!==-1)
   $('#toolEmpty').hidden=!!total
   $('#toolCount').textContent=state.language==='en'?total+' tools':total+' 项工具'
 }
@@ -1025,6 +1200,7 @@ function tools() {
   return `<div class="searchbar tool-search">${icon('search')}
     <input type="search" id="toolQuery" aria-label="搜索备份工具" placeholder="${s.language==='en'?'Search tools':'搜索工具名称或用途，例如「同步」「校验」'}" value="${esc(toolQuery)}">
     <small role="status" id="toolCount"></small></div>
+    <div id="toolTabs" role="group" aria-label="${uiLabel('工具分组','Tool category')}"></div>
     <section class="panel" hidden id="toolEmpty">${empty('没有匹配的工具','请尝试其他关键词。')}${button('clearTools','查看全部工具','secondary')}</section>
     <div id="toolGrid" class="tool-grid">
 <section class="panel"><h2>检查与修复</h2>
@@ -1055,7 +1231,7 @@ const selectList=(id,label,values,value)=>`<select aria-label="${label}" id="${i
 const when=t=>t?new Date(t*1000).toLocaleString('zh-CN',{hour12:false}):'暂无记录'
 function statsPage() {
   const r=state.stats===dashboard?.id?dashboard:null
-  const head=`<section class="panel"><div class="headline"><h2>相册与备份</h2><div class="actions">${button('statsRefresh','刷新统计','secondary','refresh',disabled())}${button('spaceOptions','空间释放助手','primary','phone',disabled())}</div></div>
+  const head=`<section class="panel stats-summary"><div class="headline"><h2>相册与备份</h2><div class="actions">${button('statsRefresh','刷新统计','secondary','refresh',disabled())}${button('spaceOptions','空间释放助手','primary','phone',disabled())}</div></div>
     <p class="sub">${esc(state.destination)} ${r?' · '+esc(r.date):''}</p>`
   if (!r) return head+`<p class="space">${state.busy?'正在读取目录…':'刷新统计可查看当前备份，连接手机后还可查看所选目录的备份覆盖率。'}</p></section>`
   const p=r.phone, d=r.local
@@ -1083,10 +1259,10 @@ function statsPage() {
     </div>
     <div class="stat-dates"><span>最近成功备份　${state.activity.backup?when(state.activity.backup):esc(r.last?date(r.last):'暂无记录')}</span><span>最近全面检查　${when(state.activity.audit)}</span></div>
     <div class="actions">${button('autoSettings','自动备份与提醒','link','clock',disabled())}${state.space?button('spaceReport','查看空间报告','link','more',disabled()):''}</div></section>
-    <section class="panel"><div class="headline"><h2>空间分布</h2><div class="actions">
+    <section class="panel distribution"><div class="headline"><h2>空间分布</h2><div class="actions">
     ${p?selectList('chartSource','统计范围',[['phone','手机所选目录'],['local','当前备份']],chartSource):''}
     ${selectList('chartKey','分组方式',[['types','文件类型'],['years','年份'],['months','月份'],['apps','来源应用'],['sources','来源目录'],['folders','完整目录']],chartKey)}</div></div>
-    <p class="sub">日期按文件修改时间，来源应用按目录名推测。条形长度表示容量占比。${bars.length>12?'仅列前 12 项。':''}</p>${graph}
+    <p class="sub">日期按文件修改时间，来源应用按目录名推测。条形长度表示容量占比。${bars.length>12?'仅列前 12 项。':''}</p><div class="distribution-list">${graph}</div>
     <div class="actions space">${button('largeFiles','大文件排行','secondary','more')}${button('exportStats','导出完整统计','link','down')}</div></section>`
 }
 function spaceOptions() {
@@ -1405,10 +1581,11 @@ async function saveDestination() {
     throw e
   }
 }
+let findSerial=0
 async function find(startAt) {
-  const id = state.locationId
-  const r = await call('find', { q: query, offset: startAt })
-  if (id !== state.locationId) return
+  const id = state.locationId,stamp=++findSerial,term=query
+  const r = await call('find', { q: term, offset: startAt })
+  if (id !== state.locationId||stamp!==findSerial||term!==query||view!=='search') return
   offset = startAt
   results = r
   revision = ''
@@ -1517,6 +1694,8 @@ function updateSelection() {
   for (const el of document.querySelectorAll('[data-act=libRecover],[data-act=libDelete]')) el.disabled=!selected.size
 }
 async function handle(act, i) {
+  if(act==='jumpTo') return jumpTo(i)
+  if(act==='toSelection')return $('#selectionBar')?.scrollIntoView({block:'center'})
   if(act==='galleryTools'){
     showGalleryTools=!showGalleryTools
     $('[data-act=galleryTools]').setAttribute('aria-expanded',String(showGalleryTools))
@@ -1530,7 +1709,20 @@ async function handle(act, i) {
     }
     return
   }
+  if(act==='allBatches'){
+    $('#batchTerm').value=''
+    $('#batchKind').value='all'
+    drawBatches()
+    $('#batchTerm').focus()
+    return
+  }
+  if(act==='toolSection'){
+    toolSection=i
+    filterTools()
+    return
+  }
   if(act==='clearTools'){
+    toolSection=-1
     $('#toolQuery').value=''
     filterTools()
     $('#toolQuery').focus()
@@ -1693,11 +1885,16 @@ async function handle(act, i) {
     case 'photoPrev': case 'photoNext':
       photoStart+=act==='photoPrev'?-30:30
       drawPhotos()
-      return window.scrollTo(0,0)
+      return $('#photos').scrollIntoView({block:'start'})
     case 'photo':
       // A debounced search can redraw the grid while the viewer is open.
       previewRows=photoRows
       return lightbox(i)
+    case 'reviewPicks':
+      if(!picked.size||album?.id!==state.album)return
+      previewRows=[...picked]
+      return lightbox(0)
+    case 'film': return lightbox(i)
     case 'backPhoto': return lightbox(photoIndex-1)
     case 'forwardPhoto': return lightbox(photoIndex+1)
     case 'prefs': return preferences()
@@ -1979,6 +2176,7 @@ async function handle(act, i) {
 }
 document.addEventListener('input', (e) => {
   if (e.target.id==='toolQuery') filterTools()
+  if (e.target.id==='batchTerm'||e.target.id==='batchKind') drawBatches()
   if (e.target.id==='libQuery') filterLibrary()
   if (e.target.id==='detailQuery' || e.target.id==='detailType') displayItems()
   if (e.target.id === 'pcPath') {
@@ -2017,7 +2215,7 @@ document.addEventListener('click', (e) => {
 })
 document.addEventListener('change', (e) => {
   if(e.target.dataset.pick!==undefined){
-    setPicked(+e.target.dataset.pick,e.target.checked)
+    pickRange(e.target)
     return selectionBar()
   }
   if (['photoMonth','photoOrder','photoFilter'].includes(e.target.id)) {
@@ -2053,11 +2251,13 @@ $('dialog').addEventListener('close', () => {
   manualPlan=exportPreview=null
   rtRelease()
   previewRows=[]
+  filmCache.clear()
   if (imageUrl) URL.revokeObjectURL(imageUrl)
   pcRequest++
   browsing++
   loading = false
   $('#dialogBody').replaceChildren()
 })
+setupWorkspace()
 observeWindow()
 poll()

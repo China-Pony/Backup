@@ -4,6 +4,8 @@
 
 Back up photos, videos and associated files to a Windows folder. Original bytes and embedded metadata are preserved. No account or cloud upload is required.
 
+Press **Ctrl + K** to find a page or tool. In the gallery, hold **Shift** while checking a second thumbnail to select a range. In the viewer, use **← / →** to browse, **P** to toggle selection and **Z** to switch between fit and 100% zoom.
+
 ## Quick start
 
 1. Install the per-user setup package or extract the portable ZIP to a writable folder. Check the download against SHA256SUMS.txt. Both builds are unsigned.

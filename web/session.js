@@ -347,3 +347,206 @@ document.addEventListener('keydown',e=>{
 document.querySelector('dialog').addEventListener('cancel',e=>{
   if(dialogTrail.length){e.preventDefault();backDialog()}
 })
+
+// Workspace navigation, keyboard access and progress display.
+
+// Store only view preferences, never device identifiers, selections or album paths.
+function uiPreference(key, fallback, value) {
+  try {
+    if(value!==undefined) localStorage.setItem('backup.ui.'+key, value)
+    else return localStorage.getItem('backup.ui.'+key) ?? fallback
+  } catch {}
+  return fallback
+}
+const uiLabel=(zh,en)=>state?.language==='en'?en:zh
+
+function setRail(compact) {
+  document.documentElement.classList.toggle('compact-rail',compact)
+  const toggle=$('#railToggle')
+  toggle.setAttribute('aria-expanded',String(!compact))
+  toggle.title=compact?uiLabel('展开侧栏','Expand navigation'):uiLabel('收起侧栏','Collapse navigation')
+  toggle.setAttribute('aria-label',toggle.title)
+}
+function setupWorkspace(){
+  for(const link of document.querySelectorAll('[data-nav],.help')){
+    const label=document.createElement('span')
+    label.className='nav-name'
+    label.append(link.lastChild)
+    link.append(label)
+  }
+  setRail(uiPreference('rail','wide')==='compact')
+  $('#railToggle').onclick=()=>{
+    const compact=!document.documentElement.classList.contains('compact-rail')
+    setRail(compact)
+    uiPreference('rail','wide',compact?'compact':'wide')
+  }
+  $('#jump').onclick=showJump
+  $('#miniJob').onclick=()=>{
+    $('#activity').scrollIntoView({block:'start'})
+    $('#activity').focus({preventScroll:true})
+  }
+  const observer=new IntersectionObserver(([entry])=>{
+    $('#miniJob').hidden=!entry.target.childElementCount||entry.boundingClientRect.bottom>0
+  })
+  observer.observe($('#activity'))
+}
+function labelWorkspace(){
+  const label=uiLabel('快速前往','Quick jump')
+  $('#jump').title=label+' (Ctrl+K)'
+  $('#jump').setAttribute('aria-label',label)
+  setRail(document.documentElement.classList.contains('compact-rail'))
+  for(const link of document.querySelectorAll('[data-nav],.help')){
+    const text=link.dataset.nav?title[link.dataset.nav]:'使用帮助'
+    link.title=uiLabel(text,enLabels[text]||text)
+    link.setAttribute('aria-label',link.title)
+  }
+}
+
+// Quick jump navigates only. Even matching a command such as "mirror" cannot start it.
+const jumpWords={
+  home:'目录 只增不删 镜像 扫描 备份位置 自动 校验 扫描手机 drive source destination backup',
+  phone:'连接 设备 USB WiFi adb 配对 电量 无线 mobile',
+  returnPhone:'找回 写回 已删 原路径 手机恢复 recover restore',
+  mobile:'同步手机相册 微信 截图 相机 phone albums',
+  gallery:'原图 照片 视频 新建相册 选片 标签 收藏 智能相册 搜图 导出 library photos',
+  stats:'容量 文件数 覆盖率 空间 占用 statistics',
+  history:'批次 历史版本 回收区 旧版 归档 recycle',
+  search:'文件名 查找 恢复到电脑 另存 搜索 find',
+  tools:'管理 工具 检查 维护 tools',
+  settings:'外观 偏好 主题 深色 浅色 帮助 语言 更新 诊断 退出 settings'
+}
+let jumpTargets=[], jumpMatches=[], jumpIndex=0
+function showJump(){
+  if(!state||$('dialog').open) return
+  openMenu(false)
+  jumpTargets=Array.from(document.querySelectorAll('[data-nav]'),link=>{
+    const name=title[link.dataset.nav]
+    return {view:link.dataset.nav,name,words:jumpWords[link.dataset.nav],symbol:link.querySelector('.ico').outerHTML}
+  })
+  const template=document.createElement('template')
+  template.innerHTML=tools()
+  for(const row of template.content.querySelectorAll('.toolsRow')){
+    const name=row.querySelector('h3').textContent
+    const words=(row.querySelector('[data-act=replicaOpen]')?'同步 迁移 多块硬盘 安全巡检 整理 副本 sync ':'')+row.querySelector('p').textContent+' '+Array.from(row.querySelectorAll('button'),b=>b.textContent).join(' ')
+    jumpTargets.push({view:'tools',name,tool:true,words,symbol:row.querySelector('.ico').outerHTML})
+  }
+  showDialog('快速前往',`<div id="jumpPanel">
+    <div class="jump-input">${icon('search')}<input id="jumpQuery" type="search" role="combobox" aria-expanded="true"
+        aria-controls="jumpRows" aria-autocomplete="list" autocomplete="off" spellcheck="false"
+        placeholder="${uiLabel('搜索页面和工具，例如「多盘」「找回」「主题」','Search pages and tools')}"></div>
+    <div id="jumpRows" role="listbox" aria-label="${uiLabel('页面和工具','Pages and tools')}"></div>
+    <p class="sub">${uiLabel('↑ ↓ 选择　 Enter 前往　 Esc 关闭','↑ ↓ Select　 Enter Open　 Esc Close')}</p></div>`)
+  $('#jumpQuery').oninput=jumpFilter
+  $('#jumpQuery').onkeydown=e=>{
+    if(e.isComposing||e.keyCode===229)return
+    if(e.key==='Escape'){
+      e.preventDefault()
+      close()
+      return
+    }
+    if(!jumpMatches.length)return
+    if(e.key==='Enter'){
+      e.preventDefault()
+      jumpTo(jumpIndex)
+    }else if(['ArrowDown','ArrowUp'].includes(e.key)){
+      e.preventDefault()
+      jumpIndex=(jumpIndex+(e.key==='ArrowUp'?-1:1)+jumpMatches.length)%jumpMatches.length
+      markJump()
+    }
+  }
+  jumpFilter()
+  $('#jumpQuery').focus()
+}
+function jumpFilter(){
+  const q=$('#jumpQuery').value.trim().toLowerCase().split(/\s+/)
+  const byName=[], byDescription=[]
+  for(const t of jumpTargets){
+    const name=[t.name,enLabels[t.name]||''].join(' ').toLowerCase()
+    const text=name+' '+t.words.toLowerCase()
+    if(q.every(v=>name.includes(v))) byName.push(t)
+    else if(q.every(v=>text.includes(v))) byDescription.push(t)
+  }
+  jumpMatches=byName.concat(byDescription)
+  jumpIndex=0
+  $('#jumpRows').innerHTML=jumpMatches.map((t,i)=>button('jumpTo',
+    t.symbol+'<span class="grow">'+esc(t.name)+'</span><small>'+(t.tool?'备份工具':'页面')+'</small>'+icon('arrow'),
+    'jump-choice','',`tabindex="-1" role="option" id="jump-${i}" data-i="${i}"`)).join('')||
+    '<p class="jump-empty" role="status">'+uiLabel('没有匹配的页面或工具','No matching page or tool')+'</p>'
+  markJump()
+}
+function markJump(){
+  const input=$('#jumpQuery')
+  input.removeAttribute('aria-activedescendant')
+  for(const row of document.querySelectorAll('.jump-choice')){
+    const active=+row.dataset.i===jumpIndex
+    row.setAttribute('aria-selected',String(active))
+    if(active){
+      row.scrollIntoView({block:'nearest'})
+      input.setAttribute('aria-activedescendant',row.id)
+    }
+  }
+}
+function jumpTo(index){
+  const target=jumpMatches[index]
+  if(!target||!$('#jumpPanel'))return
+  close()
+  toolSection=-1
+  if(target.view==='tools') toolQuery=target.tool?uiLabel(target.name,enLabels[target.name]||target.name):''
+  go(target.view)
+  if(target.tool) $('#toolQuery').focus()
+  else $('#page').focus({preventScroll:true})
+}
+document.addEventListener('keydown',e=>{
+  if(e.defaultPrevented||e.isComposing||e.altKey||e.shiftKey||$('dialog').open||!state)return
+  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='k'){
+    e.preventDefault()
+    showJump()
+  }
+})
+
+// Sample the stage speed already reported by the backend. Discard earlier stages and long gaps.
+let speedTrace=null
+function stageChart(job){
+  if(!['backup','auto'].includes(job.kind)||!job.size||job.waiting||job.stopping){
+    speedTrace=null
+    return ''
+  }
+  const phase=JSON.stringify([job.label,job.index,job.size,job.kind])
+  const now=performance.now()
+  if(!speedTrace||speedTrace.phase!==phase||now-speedTrace.time>8000||job.done<speedTrace.done)
+    speedTrace={phase,done:0,time:-Infinity,values:[]}
+  if(now-speedTrace.time>=480){
+    speedTrace.values.push(Math.max(0,job.speed||0))
+    speedTrace.time=now
+    speedTrace.done=job.done
+    if(speedTrace.values.length>40) speedTrace.values.shift()
+  }
+  const values=speedTrace.values, max=Math.max(1,...values)
+  const points=values.map((v,i)=>(i*390/Math.max(1,values.length-1)).toFixed(1)+','+(49-v/max*42)).join(' ')
+  return `<div class="stage-chart"><div><small>本阶段平均速度</small>
+   <strong>${job.speed?size(job.speed)+'/s':'—'}</strong>
+   <small>${uiLabel('最近采样','Recent samples')} · ${values.length}</small></div>
+   <svg viewBox="0 0 390 52" preserveAspectRatio="none" aria-hidden="true">
+     <path d="M0 8H390M0 29H390M0 50H390" stroke="var(--edge)" stroke-dasharray="3 4"/>
+     ${values.length>1?`<polygon points="0,50 ${points} 390,50" fill="currentColor" opacity=".11"/>
+     <polyline points="${points}" fill="none" stroke="currentColor" stroke-width="2" vector-effect="non-scaling-stroke"/>`:''}
+   </svg></div>`
+}
+let selectionAbove=false
+const selectionObserver=new IntersectionObserver(entries=>{
+  const bar=$('#selectionBar')
+  for(const entry of entries)if(bar===entry.target){
+    selectionAbove=entry.boundingClientRect.bottom<=0
+    $('#toSelection').hidden=!picked.size||!selectionAbove
+  }
+})
+function observeSelection(){
+  selectionObserver.disconnect()
+  selectionAbove=false
+  $('#toSelection').hidden=true
+  if($('#selectionBar'))selectionObserver.observe($('#selectionBar'))
+}
+function updateMiniJob(j,pct){
+  $('#miniJob').hidden=$('#activity').getBoundingClientRect().bottom>0
+  $('#miniJob').innerHTML=icon('speed')+'<span>'+esc(j.label)+'</span>'+(j.size?'<b>'+pct+'%</b>':'')+icon('up')
+}

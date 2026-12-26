@@ -59,16 +59,77 @@ function drawSafety(){
 
 let replicaData
 const checkedDrives=()=>Array.from(document.querySelectorAll('[name=replica]:checked'),e=>e.value)
+function sameDrives(keys,checked=checkedDrives()){
+  return !!keys?.length&&keys.length===checked.length&&keys.every(k=>checked.includes(k))
+}
+const syncPageSize=50
+function syncChanges(r,offset=0){
+  const controls=paging(offset,r.items.length,syncPageSize)
+    .replace('data-act="prev"','data-act="replicaChanges" data-i="'+(offset-syncPageSize)+'"')
+    .replace('data-act="next"','data-act="replicaChanges" data-i="'+(offset+syncPageSize)+'"')
+  return controls+r.items.slice(offset,offset+syncPageSize).map(([a,p,n])=>
+    '<p>'+esc(a)+' · '+esc(p)+' · '+size(n)+'</p>').join('')
+}
 function replicaSummary(r){
   if(!r)return ''
   return `<section class="panel"><h3>${esc(r.title)}</h3>
    ${(r.destinations||[]).map(p=>`<p class="sub">写入 · ${esc(p)}</p>`).join('')}
    <p>待处理 ${num(r.items.length)} 项 · ${size(r.size)}　跳过 ${num(r.skip)} 项 · 复用校验 ${num(r.reuse)} 项</p>
    ${r.warning?'<p class="alert warning">'+esc(r.warning)+'</p>':''}
-   <details><summary>查看差异</summary>${r.items.map(([a,p,n])=>'<p>'+esc(a)+' · '+esc(p)+' · '+size(n)+'</p>').join('')}</details>
-   ${!r.warning?button('replicaApply','确认增量同步','primary'):''}</section>`
+   ${r.items.length?'<details><summary>查看差异</summary><div id="syncChanges">'+syncChanges(r)+'</div></details>':''}
+   ${!r.warning?`<p id="syncMismatch" role="status" class="alert warning" hidden></p>
+     <div class="actions">${button('replicaSelect','选中预览中的目标')}
+     ${button('replicaApply','确认增量同步','primary','','disabled')}</div>`:''}</section>`
 }
+function showSyncGroup(index){
+  for(const tab of document.querySelectorAll('.sync-tabs button')){
+    const active=+tab.dataset.i===index
+    tab.setAttribute('aria-pressed',String(active))
+    document.getElementById(tab.getAttribute('aria-controls')).hidden=!active
+  }
+  syncDestinations()
+}
+function syncDestinations(){
+  const summary=$('#syncTargets')
+  if(!summary)return
+  const keys=new Set(checkedDrives())
+  const chosen=replicaData.rows.filter(m=>keys.has(m.id))
+  summary.textContent=chosen.length
+    ? uiLabel('已选目标','Selected targets')+' · '+chosen.length+'　'+chosen.map(m=>m.path).join('、')
+    :uiLabel('未选择目标盘','No destination selected')
+  $('#syncRisk').hidden=$('#syncPolicy').value!=='source'
+  const apply=$('[data-act=replicaApply]')
+  if(!apply)return
+  const report=replicaData.report
+  const ready=sameDrives(report.keys,[...keys])
+  const missing=report.keys.some(k=>!replicaData.rows.some(m=>m.id===k&&m.online&&!m.source))
+  apply.disabled=!ready||missing
+  $('[data-act=replicaSelect]').hidden=ready||missing
+  const alert=$('#syncMismatch')
+  alert.hidden=!apply.disabled
+  alert.textContent=missing?uiLabel('预览中的目标已离线或不可用，请重新连接并预览。','A previewed drive is unavailable. Reconnect it and preview again.'):
+    keys.size?uiLabel('目标与预览不一致。若要使用新选择，请重新预览。','The selected drives differ. Run a new preview to use them.'):
+    uiLabel('请先核对写入路径并选中预览中的目标。','Review the paths and select the previewed drives.')
+}
+document.addEventListener('change',event=>{
+  if(event.target.matches('[name=replica],#syncPolicy'))syncDestinations()
+})
 async function replicaAction(act,i){
+  if(act==='replicaTab')return showSyncGroup(i)
+  if(act==='replicaChanges'){
+    const list=$('#syncChanges')
+    if(!list||i<0||i>=replicaData.report.items.length)return
+    list.innerHTML=syncChanges(replicaData.report,i)
+    list.querySelector('button:not(:disabled)')?.focus({preventScroll:true})
+    list.previousElementSibling.scrollIntoView({block:'nearest'})
+    return
+  }
+  if(act==='replicaSelect'){
+    for(const el of document.querySelectorAll('#syncVolumes input[name=replica]'))
+      el.checked=!el.disabled&&replicaData.report.keys.includes(el.value)
+    syncDestinations()
+    return
+  }
   if(act==='replicaInspect'){
     const keys=checkedDrives(),copies=Number($('#safeCount').value),percent=Number($('#safePercent').value)
     if(!replicaData.rows.some(m=>m.source))throw Error('请先登记副本。')
@@ -94,6 +155,8 @@ async function replicaAction(act,i){
   if(act==='replicaForget')data={action:'forget',key:replicaData.rows[i].id}
   if(['replicaPreview','replicaApply','replicaUnion'].includes(act)){
     const r=replicaData.report,apply=act==='replicaApply'
+    if(apply&&(!sameDrives(r?.keys)||r.warning||$('#syncGroup0').hidden))
+      throw Error(uiLabel('目标与预览不一致，请重新预览。','Drives changed. Run a new preview.'))
     const keys=apply?r.keys:checkedDrives()
     if(!keys.length)throw Error('请先选择目标盘。')
     const deep=$('#replicaDeep').checked
@@ -103,24 +166,36 @@ async function replicaAction(act,i){
     return start('replica',{mode,union,keys,token:apply?r.id:'',deep})
   }
   const d=replicaData=await call('replica',data)
-  showDialog('多盘同步中心',`<p class="sub">同一手机的副本组成一组。当前来源 · ${esc(d.source)}</p>
-    ${replicaSummary(d.report)}
+  showDialog('多盘同步中心',`<div class="sync-source">${box('drive')}<div class="grow"><small>当前来源</small><h3 class="photo-path">${esc(d.source)}</h3></div></div>
+    <div class="sync-tabs" role="group" aria-label="${uiLabel('操作类型','Operation')}">
+      ${['原图同步','安全巡检','相册整理'].map((label,n)=>button('replicaTab',label,'',['layers','shield','photo'][n],
+        `data-i="${n}" aria-controls="syncGroup${n}"`)).join('')}
+    </div>
+    <div id="syncVolumes"><h3>选择目标盘</h3>
     ${d.rows.map((m,j)=>`<div class="entry"><label class="grow pick"><input type="checkbox" name="replica" value="${esc(m.id)}" ${m.source||!m.online?'disabled':''}><span>${esc(m.path)}<br><small>${m.source?'当前来源 · ':''}${m.online?num(m.count)+' 项 · '+esc(m.version||'空副本')+(m.pending?' · 待续传':''):'离线或身份不符'}${m.checked?' · 最近巡检 '+esc(m.checked):''}</small></span></label>${m.source?'':button('replicaForget','取消登记','link','',`data-i="${j}"`)}</div>`).join('')}
     <div class="searchbar"><input aria-label="目标备份根目录" id="replicaPath" placeholder="目标备份根目录的完整路径"><button class="secondary" data-act="replicaRegister">登记副本</button></div>
+    <div id="syncTargets" class="sub" aria-live="polite"></div></div>
+    <section class="sync-group" id="syncGroup0">
+    ${d.report?'<p class="sub">上一次的原图预览 · 确认后将处理预览中的所有页。</p>'+replicaSummary(d.report):''}
     <h3 class="sync-heading">原图增量同步</h3>
     <p class="sub">增量同步只处理当前原图和目录。回收区及旧版归档请使用完整迁移。首次核对已有内容，以后复用记录。完成后重新打开本页查看预览。</p>
-    <label class="pick"><input type="checkbox" id="replicaDeep">本次重新校验来源和目标原图</label>
+    <label class="pick"><input type="checkbox" id="replicaDeep">下次预览时重新校验来源和目标原图</label>
     <div class="actions">${button('replicaPreview','预览增量分发','primary')}${button('replicaUnion','预览双向或多盘合并')}</div>
     <p class="sub">分发从当前库写入勾选的目标。合并还会将各盘独有原图补回当前库。同路径内容分叉时停止合并。</p>
-    ${safetyControls(d)}
+    </section>
+    <section class="sync-group" id="syncGroup1">${safetyControls(d)}</section>
+    <section class="sync-group" id="syncGroup2">
     <h3 class="sync-heading">相册整理 <span class="pill caution">仅手动执行</span></h3>
     <p class="sub">勾选上方目标，单独同步自建相册、成员、评分、标签、收藏、备注和动态规则。确认后会在各盘写入含明文路径的整理快照。</p>
     <select id="syncPolicy" aria-label="整理同步策略"><option value="merge">智能合并 · 冲突保留目标</option><option value="add">仅添加</option><option value="source">来源覆盖 · 包括整理删除</option></select>
+    <p class="alert warning" id="syncRisk" hidden>来源覆盖也会同步整理记录中的删除。请在预览中逐盘核对。</p>
     <label class="pick"><input id="syncDraft" type="checkbox">包含选片草稿</label>
     <div class="actions">${button('replicaAlbumPreview','预览整理差异')}${button('replicaAlbumUndo','预览撤销上次整理')}</div>
-    <details><summary>来源最近 30 次变更</summary>${d.history.map(e=>`<p>${esc(e.date)} · ${esc(e.kind)} · 新增 ${e.added} · 修改 ${e.changed}</p>`).join('')}</details>`)
+    </section>
+    <details class="sync-changes"><summary>来源最近 30 次变更</summary>${d.history.map(e=>`<p>${esc(e.date)} · ${esc(e.kind)} · 新增 ${e.added} · 修改 ${e.changed}</p>`).join('')}</details>`)
+  showSyncGroup(0)
 }
-let manualPlan
+let manualPlan,manualPreviewId=0
 async function manualAlbums(act){
   if(act==='replicaAlbumCommit'){
     if(!manualPlan)return
@@ -133,11 +208,14 @@ async function manualAlbums(act){
   const keys=checkedDrives()
   const source=$('#syncPolicy')
   const undo=act==='replicaAlbumUndo'
-  const r=await call('replica',{action:undo?'albumUndo':'albumPreview',keys,policy:$('#syncPolicy').value,draft:$('#syncDraft').checked})
-  if(!source.isConnected||!$('dialog').open)return
+  const id=++manualPreviewId, policy=source.value, draft=$('#syncDraft').checked
+  const r=await call('replica',{action:undo?'albumUndo':'albumPreview',keys,policy,draft})
+  if(id!==manualPreviewId||!source.isConnected||!$('dialog').open||$('#syncGroup2').hidden)return
+  if(!sameDrives(keys)||source.value!==policy||$('#syncDraft').checked!==draft)
+    return toast(uiLabel('目标或整理设置已变化，请重新预览。','Targets or options changed. Preview again.'))
   manualPlan={token:r.token,keys}
   showDialog(undo?'撤销整理同步':'核对相册整理',`<p>来源 · ${esc(replicaData.source)}　${undo?'恢复上次同步前的整理记录':esc($('#syncPolicy').selectedOptions[0].text)}</p>
    ${r.targets.map(t=>`<section class="panel"><h3>${esc(t.path)}</h3><p>标记变化 ${t.marks} 项 · 待关联 ${t.missing} 项 ${t.rules?' · 动态规则改变':''}${t.draft?' · 草稿改变':''}</p>${[...t.notes,...t.diffs].map(n=>'<p class="sub">'+esc(n)+'</p>').join('')}</section>`).join('')}
-   <p>只写入整理索引和快照，原图保持不变。</p>
+   <p class="alert">${icon('shield')}只写入整理索引和快照，原图保持不变。</p>
    <div class="actions">${button('dialogUp','取消')}${button('replicaAlbumCommit',undo?'确认撤销':'确认同步整理','primary')}</div>`,'#syncPolicy')
 }

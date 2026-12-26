@@ -29,6 +29,7 @@ sealed class BackupWindow : Form {
         test = check;
         hidden = check || hide;
         Text = "Backup · 相册备份助手";
+        Icon = new Icon(typeof(BackupWindow), "Backup.ico");
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(640,480);
         var area = Screen.PrimaryScreen.WorkingArea;

@@ -26,6 +26,10 @@ python -X utf8 -B build_release.py --portable-only
 
 打包脚本会检查 ZIP 并解压运行自检，覆盖本地网页资源、加密和相册索引。安装 Inno Setup 6 后，去掉 `--portable-only` 可同时构建安装程序。
 
+## 图标与界面
+
+浏览器使用 `web/logo.svg`。修改图标后，在下文的 Edge 测试环境运行 `node build_icon.cjs` 生成多尺寸的 `web/logo.ico`，把两个文件一起提交。Windows 主程序、WebView2 窗口、托盘、通知和安装程序共用这份图标。一般打包无需运行 Node。页面布局、设计参考与测试范围见[界面设计审查](界面设计审查.md)。
+
 ## 窗口恢复测试
 
 本机先编译原生窗口，运行 `python -B qa_window.py`。它会强制结束隔离测试实例的窗口和后台，校验重启次数、计划暂停和正常退出。配置下文的 Edge 测试环境后，运行 `python -B qa_lifecycle.py --long`，暂停页面脚本 246 秒，检查后台实测请求间隔、恢复、选片草稿与故障提示。省略 --long 可快速检查。

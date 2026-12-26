@@ -1,7 +1,18 @@
 'use strict'
 // Translate UI strings only. File rows, paths, user inputs and report bodies stay verbatim.
 const enLabels={
+ '选中预览中的目标':'Select previewed drives','确认增量同步':'Confirm incremental sync','查看差异':'View changes',
+ '上一次的原图预览 · 确认后将处理预览中的所有页。':'Last preview. Confirming applies all pages.',
+ '下次预览时重新校验来源和目标原图':'Verify source and destination files again on the next preview',
  '确认后才会移入回收区。逐个核对文件可能较久，手机和未选目录不受影响。':'Review before moving extra copies. File checks may take time. Your phone and unselected folders are unaffected.',
+ '全部批次':'All batches','查找批次':'Search batches','仅记录摘要':'Recorded only','当前原图':'Current files','旧版归档':'Legacy archives','已回读或核对原件':'Verified batches',
+ '清空筛选':'Clear filters','没有匹配的批次':'No matching batches','换个日期或批次名试试。':'Try a different date or batch name.',
+ '批次按写入时间排列。被替换或移出的文件可在回收区查找。':'Batches in write order. Replaced and removed versions can be found in the recycle bin.',
+ '备份与设备':'Backups & devices','照片与视频':'Photos & videos','资料库管理':'Library','快速前往':'Quick jump','页面':'Page',
+ '上次成功备份':'Last successful backup','更改位置':'Change location','当前来源':'Current source','选择目标盘':'Choose destinations',
+ '原图同步':'Files','安全巡检':'Inspection','全部工具':'All tools','核对原手机':'Check phone','选择要恢复的文件':'Review files','确认清单前只读':'Read-only until confirmed',
+ '核对已选目录':'Review folders','移出选择':'Deselect','查看已选':'Review picks','切换文件':'Switch files','勾选或取消':'Toggle selection','原大 / 适应':'Native / Fit',
+ '本阶段平均速度':'Stage average speed','照片信息':'Photo info','视频信息':'Video info',
  '图库工具':'Gallery tools','当前备份库':'Current library','已收录文件':'Indexed files','文件大小':'File size','统计不含旧版 TAR 归档。':'Excludes legacy TAR archives.',
  '按目录名查找':'Search by folder name','没有匹配的文件':'No matching files','试试部分文件名，或从回收区查找移出的版本。':'Try a shorter name or check the recycle bin.',
  '原图增量同步':'Incremental file sync','仅手动执行':'Manual only','检查与修复':'Check & repair','多盘同步与副本':'Multi-drive sync & copies',
@@ -28,7 +39,7 @@ const enLabels={
  '勾选此项':'Select item','已勾选':'Selected','适应窗口':'Fit','滚轮或双击缩放，拖动查看细节':'Scroll or double-click to zoom. Drag to pan.',
  '导出整个相册':'Export entire album','选择相册导出位置':'Choose export location','预览导出':'Preview export',
  '保留手机目录结构':'Keep phone folders','确认导出整个相册':'Confirm album export','导出相册':'Export album',
- '点击放大，勾选后加入相册。仅记录引用，不改动原件。':'Click a thumbnail to inspect. Tick items to organize them by reference. Originals stay in the backup.',
+ '点击放大，按住 Shift 勾选连续多项。加入相册只记录引用。':'Click to zoom. Shift-click checkboxes for a range. Albums use references.',
  '仅修改本机相册索引，备份原件和已导出的文件不受影响。':'Only the local album index changes. Originals and earlier exports stay intact.',
  '永久清理回收区':'Permanently delete selected files','确认永久删除':'Delete permanently',
  '大批量移除，请核实手机目录均可访问。我已核对清单。':'Large removal. I checked that the phone folders are accessible and reviewed the list.',
@@ -119,7 +130,7 @@ function setLanguage(language) {
   function translate(node){
     if(node.nodeType===3){
       const t=node.data.trim()
-      if(!t||!node.parentElement||node.parentElement.closest('pre,textarea,.photo-path,.quick-roots button,.album-name,.photo-grid,.folderRow,.path-pair,#detailRows,#libRows,#exif,.entry .grow,option:not([value])')) return
+      if(!t||!node.parentElement||node.parentElement.closest('pre,textarea,.photo-path,.end-path,.end-info strong,.chosen-albums .grow,.quick-roots button,.album-name,.photo-grid,.folderRow,.path-pair,#detailRows,#libRows,#exif,.entry .grow,option:not([value])')) return
       const match=enLabels[t]||t
         .replace(/^即将永久删除 (\d+) 个回收区文件，不经过 Windows 回收站。请先核对路径和版本。$/,'Permanently delete $1 selected files? Windows Recycle Bin will be bypassed. Review each path and version.')
         .replace(/^([\d,]+) 个文件将按原目录移入回收区。仅清理已空的目录，手机上的文件不会被删除。$/,'Move $1 files to the backup recycle bin. Only empty folders are removed. Phone files stay intact.')

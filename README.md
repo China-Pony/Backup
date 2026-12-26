@@ -10,7 +10,7 @@
 
 USB 或无线连接，按原目录保存照片和视频。<br>下次连接，只传有变化的文件。
 
-[![最新版本](https://img.shields.io/github/v/release/China-Pony/Backup?label=Release&color=2858db)](https://github.com/China-Pony/Backup/releases/latest) [![Windows x64](https://img.shields.io/badge/Windows-x64-2858db)](https://github.com/China-Pony/Backup/releases/latest) [![MIT License](https://img.shields.io/badge/License-MIT-087456)](LICENSE)
+[![最新版本](https://img.shields.io/github/v/release/China-Pony/Backup?label=Release&color=5948db)](https://github.com/China-Pony/Backup/releases/latest) [![Windows x64](https://img.shields.io/badge/Windows-x64-5948db)](https://github.com/China-Pony/Backup/releases/latest) [![MIT License](https://img.shields.io/badge/License-MIT-087456)](LICENSE)
 
 **[下载安装版或便携版](https://github.com/China-Pony/Backup/releases/latest)** · [使用手册](使用说明.md) · [开发指南](DEVELOPMENT.md) · [反馈问题](https://github.com/China-Pony/Backup/issues)
 
@@ -18,7 +18,7 @@ USB 或无线连接，按原目录保存照片和视频。<br>下次连接，只
 
 ![Backup 备份概览，可选择手机目录、电脑保存位置、校验方式和备份模式](docs/images/overview.png)
 
-[查看深色主题](docs/images/overview-dark.png) · [界面与操作说明](使用说明.md#快速定位)
+[深色主题](docs/images/overview-dark.png) · [快速前往](docs/images/quick-jump.png) · [传输进度](docs/images/progress.png) · [界面与操作说明](使用说明.md#快速定位)
 
 [查看 v2.0.1 数据安全审查、修复记录与升级建议](docs/data-integrity-review.md)
 
@@ -26,7 +26,7 @@ USB 或无线连接，按原目录保存照片和视频。<br>下次连接，只
 
 1. **解压并启动。** 从 [Releases](https://github.com/China-Pony/Backup/releases/latest) 下载文件名以 `windows-x64.zip` 结尾的便携包，完整解压到可写目录，双击 `Backup.exe`。默认使用 WebView2 原生窗口，必要时自动切换到默认浏览器，无需安装 Python 或注册账号。
 2. **连接手机。** 若缺少 ADB，点击「配置连接」，阅读并接受 Google 许可后安装。用 USB 数据线连接手机，开启 USB 调试，解锁并授权这台电脑。[查看连接步骤](使用说明.md#第一次连接)
-3. **选好两端的目录。** 在「备份概览」勾选相机、截图等手机目录，再选择电脑上的备份文件夹。建议每部手机使用独立目录。已有备份时，选回原备份根目录。
+3. **选好两端的目录。** 在「备份概览」点手机选择相机、截图等目录，点硬盘选择电脑上的备份文件夹。建议每部手机使用独立目录。已有备份时，选回原备份根目录。
 4. **先扫描，再确认。** 点击「扫描手机」，核对目标路径、文件变更和预计耗时，再开始备份。完成后，打开「当前备份」即可在资源管理器里查看原图。
 
 例如，选择 `E:\家庭相册` 作为备份位置后，手机上的照片会保留熟悉的路径。
@@ -112,7 +112,7 @@ E:\家庭相册\
 
 ### v2.1.1 · 长路径修复与个人相册
 
-在照片浏览里放大选片、跨页勾选，创建个人相册。每个相册只保存本机索引，可随时导出整册原件并校验。Windows 安装版和便携版内置 HEIC、DNG 预览组件。
+在「照片浏览」用 Shift 连选，放大后用方向键切换、按 P 勾选。通过「查看已选」核对跨页选择，再创建个人相册。每个相册只保存本机索引，可随时导出整册原件并校验。Windows 安装版和便携版内置 HEIC、DNG 预览组件。
 
 修复深层目录中传输完成后无法展开的问题。扫描预览会标出可能涉及长路径的项目数。升级时保留原备份目录、隐藏断点和程序的 `.local` 文件夹。[相册使用说明](使用说明.md#我的相册)
 

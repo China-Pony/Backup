@@ -1,6 +1,6 @@
 'use strict'
 let virtualMode=null,virtualCount=0
-function mountGrid(tile){
+function mountGrid(tile,anchor=0){
   const grid=$('.photo-grid')
   const pane=document.createElement('div')
   pane.id='virtualPane'
@@ -20,11 +20,16 @@ function mountGrid(tile){
     selectionBar()
     loadTiles()
   }
-  const resize=()=>{
-    columns=Math.max(2,Math.floor((pane.clientWidth+14)/178))
-    rowHeight=Math.ceil((pane.clientWidth-14*(columns-1))/columns)+74
+  pane.topTile=()=>Math.floor(pane.scrollTop/rowHeight)*columns||0
+  const resize=pane.resizeTiles=()=>{
+    const start=columns?pane.topTile():anchor
+    const gap=14
+    columns=Math.max(1,Math.floor((pane.clientWidth+gap)/(gridSizes[gridSize]+gap)))
+    rowHeight=Math.ceil((pane.clientWidth-gap*(columns-1))/columns)+74
     grid.style.gridTemplateColumns=`repeat(${columns},minmax(0,1fr))`
     grid.style.gridAutoRows=rowHeight+'px'
+    grid.style.height=(Math.ceil(photoRows.length/columns)*rowHeight)+'px'
+    pane.scrollTop=Math.floor(start/columns)*rowHeight
     prev=-1
     redraw()
   }

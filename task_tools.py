@@ -12,14 +12,25 @@ def system(tool):
     return str(Path(os.environ['SystemRoot'])/'System32'/tool)
 
 
+# The WebView, native host and notification area use the same artwork.
+ICON_PATH = str(Path(__file__).resolve().parent/'web'/'logo.ico')
+NOTIFY_INIT = """
+Add-Type -AssemblyName System.Windows.Forms
+Add-Type -AssemblyName System.Drawing
+try {
+    $backupIcon=[System.Drawing.Icon]::new($env:BACKUP_ICON,[System.Windows.Forms.SystemInformation]::SmallIconSize)
+} catch {
+    $backupIcon=[System.Drawing.SystemIcons]::Application
+}
+"""
+
+
 def notify(message):
     # Text is passed as data. Do not interpolate paths or errors into PowerShell.
-    script = """
-    Add-Type -AssemblyName System.Windows.Forms
-    Add-Type -AssemblyName System.Drawing
+    script = NOTIFY_INIT + """
     $n=New-Object System.Windows.Forms.NotifyIcon
     try {
-        $n.Icon=[System.Drawing.SystemIcons]::Information
+        $n.Icon=$backupIcon
         $n.Visible=$true
         $n.ShowBalloonTip(8000,'相册备份助手',$env:ALBUM_ALERT,'Info')
         Start-Sleep -Seconds 10
@@ -27,7 +38,7 @@ def notify(message):
     """
     subprocess.run([system('WindowsPowerShell/v1.0/powershell.exe'), '-NoProfile',
                     '-NonInteractive', '-Command', script], timeout=25,
-                   env=dict(os.environ, ALBUM_ALERT=message),
+                   env=dict(os.environ, ALBUM_ALERT=message, BACKUP_ICON=ICON_PATH),
                    creationflags=subprocess.CREATE_NO_WINDOW, check=True,
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 

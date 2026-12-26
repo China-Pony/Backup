@@ -29,7 +29,7 @@ def build(output, *, portable_only=False):
         run(sys.executable,'-m','PyInstaller','--clean','--noconfirm','--windowed','--onedir',
             '--noupx','--exclude-module','pillow_heif','--collect-binaries','rawpy',
             '--collect-binaries','onnxruntime','--collect-data','cv2',
-            '--name','Backup','--add-data',str(ROOT/'web')+':web','--specpath',d,
+            '--name','Backup','--icon',str(ROOT/'web/logo.ico'),'--add-data',str(ROOT/'web')+':web','--specpath',d,
             '--distpath',root/'dist','--workpath',root/'work','--log-level','WARN','app.py')
         folder=root/'dist/Backup'
         build_window.build(folder/'window')

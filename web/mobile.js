@@ -56,10 +56,16 @@ function mobileBar(){
   const online=state.connection==='online'
   const count=mobileSelection.size
   const mirror=mobileMode==='mirror'
+  const expanded=el.querySelector('.chosen-albums')?.open
+  el.classList.toggle('mirroring',mirror&&count>0)
   el.innerHTML=`<div class="between"><b>已选 ${count} 个相册</b><div class="actions">
     ${selectList('mobileMode','本次同步模式',[['append','只增不删'],['mirror','镜像']],mobileMode)}
     ${button('mobilePlan','预览选中相册','primary','archive',online&&count?'':'disabled')}</div></div>
-    ${count?`<p class="sub">${mirror?'镜像会将所选目录内手机已删的托管文件移入回收区。':'电脑保留手机已删除的内容。'}本次设置不影响常规备份。</p>`:''}`
+    ${count?`<p class="sub">${mirror?'镜像会将所选目录内手机已删的托管文件移入回收区。':'电脑保留手机已删除的内容。'}本次设置不影响常规备份。</p>
+      <details class="chosen-albums" ${expanded?'open':''}><summary>核对已选目录</summary>
+        ${[...mobileSelection].map((path,i)=>`<div class="between"><span class="grow">${esc(sourceName(path))}</span>
+          ${button('mobileUnpick','移出选择','link','close',`data-i="${i}"`)}</div>`).join('')}
+      </details>`:''}`
 }
 function drawMobile(){
   const grid=$('#mobileGrid')
@@ -146,6 +152,7 @@ async function mobileAction(act,i){
     go('gallery')
     return
   }
+  if(act==='mobileUnpick')mobileSelection.delete([...mobileSelection][i])
   if(act==='mobileClear')mobileSelection.clear()
   if(act==='mobileSelect')for(const item of album.mobile.groups)
     if(item.selectable&&mobileVisible(item))mobileSelection.add(item.path)

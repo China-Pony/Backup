@@ -30,6 +30,7 @@ def build(output):
             (output/Path(name).name).write_bytes(z.read(name))
     csc=Path(os.environ['SystemRoot'])/'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     subprocess.run([str(csc),'/nologo','/target:winexe','/platform:x64','/utf8output','/codepage:65001',
+                    '/win32icon:'+str(ROOT/'web/logo.ico'),'/resource:'+str(ROOT/'web/logo.ico')+',Backup.ico',
                     '/out:BackupWindow.exe','/r:System.Windows.Forms.dll','/r:System.Drawing.dll',
                     *('/r:'+r for r in refs),str(ROOT/'BackupWindow.cs')],cwd=output,check=True)
 
