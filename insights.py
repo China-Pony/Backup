@@ -16,7 +16,10 @@ VIDEO=set('mp4 m4v mov mkv avi webm flv 3gp 3gpp 3g2 ts mts m2ts mpeg mpg wmv vo
 
 
 def category(name):
-    ext=Path(name).suffix[1:].lower()
+    # Media names are relative strings. Avoid constructing a WindowsPath per file.
+    leaf=name.rpartition('/')[2].rpartition('\\')[2]
+    stem,_,ext=leaf.rpartition('.')
+    ext=ext.lower() if stem else ''
     if ext in VIDEO:
         return '视频'
     if ext in ('xmp','aae'):
@@ -28,7 +31,8 @@ def month(stamp):
     try:
         t=float(stamp)
         if t>0:
-            return datetime.fromtimestamp(t).strftime('%Y-%m')
+            date=datetime.fromtimestamp(t)
+            return f'{date.year:04d}-{date.month:02d}'
     except (OSError,ValueError,OverflowError):
         pass
     return '未知'
@@ -51,12 +55,16 @@ def origin(folder):
 
 def summarize(rows):
     groups={key:defaultdict(lambda:[0,0]) for key in ('types','years','months','folders','sources','apps')}
+    folders={}
     for name,size,stamp in rows:
         folder=name.rsplit('/',1)[0]
         key=month(stamp)
-        parts=folder.split('/')
-        source='/'.join(parts[:3] if folder.startswith('Android/media/') else parts[:2])
-        for table,label in zip(groups.values(),(category(name),key[:4],key,folder,source,origin(folder)),strict=True):
+        if folder not in folders:
+            parts=folder.split('/')
+            source='/'.join(parts[:3] if folder.startswith('Android/media/') else parts[:2])
+            folders[folder]=(source,origin(folder))
+        source,app=folders[folder]
+        for table,label in zip(groups.values(),(category(name),key[:4],key,folder,source,app),strict=True):
             entry=table[label]
             entry[0]+=1
             entry[1]+=size
@@ -69,38 +77,41 @@ def summarize(rows):
                 largest=sorted(rows,key=lambda r:r[1],reverse=True)[:30])
 
 
-def stats(rows=None):
-    state=fs.load()
-    local,_=fs.local_tree()
+def stats(rows=None, *, state=None, index_only=False):
+    if state is None:
+        state=fs.load()
+    if not index_only:
+        local,_=fs.local_tree()
     items=state['files']
     disk=[]
     content=Counter()
     for name,(size,stamp,digest,modified,_) in items.items():
-        if local.get(name)==[size,modified]:
+        if index_only or local.get(name)==[size,modified]:
             disk.append([name,size,stamp])
             if size:
                 content[size,digest]+=1
-    trash=[fp[0] for _,fp in versions.bin_entries(b.ROOT)]
+    trash=[] if index_only else [fp[0] for _,fp in versions.bin_entries(b.ROOT)]
     history=[g['created'] for g in state['groups'].values()]
     history.extend(e['date'] for e in state.get('events',[]))
     result=dict(id=secrets.token_hex(12),date=time.strftime('%Y-%m-%d %H:%M:%S'),
-                local=summarize(disk),abnormal=len(items)-len(disk),trash=sum(trash),trashCount=len(trash),
+                local=summarize(disk),indexOnly=index_only,abnormal=len(items)-len(disk),trash=sum(trash),trashCount=len(trash),
                 last=max(history,default=''),duplicates=sum((n-1)*key[0] for key,n in content.items()),
                 extra=sum(n-1 for n in content.values()),phone=None)
     if rows is not None:
         pending=[]
         for name,size,stamp in rows:
             old=items.get(name)
-            if not old or old[:2]!=[size,stamp] or local.get(name)!=[size,old[3]]:
+            if not old or old[:2]!=[size,stamp] or not index_only and local.get(name)!=[size,old[3]]:
                 pending.append([name,size,stamp])
         result.update(phone=summarize(rows),pending=len(pending),pendingBytes=b.total(pending))
     return result
 
 
-def inspect_root(root,device):
+def inspect_root(root,device,*,state=None):
     b.check(not fs.safe(fs.JOURNAL,root).exists() and not fs.safe(migration.MARK,root).exists(),
             '该位置有未完成的操作，请先恢复。')
-    state=fs.load(root)
+    if state is None:
+        state=fs.load(root)
     b.check(state['device'] in (None,device),'备份属于另一部手机，已停止核对。')
     return state
 

@@ -72,14 +72,15 @@ async function loadPage(stamp){
   restorePage=old
   view=old.view
   revision=''
-  if(view==='mobile'||(view==='gallery'&&old.mobileScope)){
-    try{await start('mobile')}catch(e){restorePage=null;toast(e.message)}
+  if((view==='mobile'||(view==='gallery'&&old.mobileScope))&&!state.hasMobileIndex){
+    try{await start('mobile',{browse:true,withCollections:view==='gallery'})}catch(e){restorePage=null;toast(e.message)}
+  }else if(view==='gallery'&&state.albumDeferred){
+    try{await action('start',{kind:'album',expand:state.album})}catch(e){restorePage=null;toast(e.message)}
   }else if(view==='gallery'&&!state.album){
     // Rebuild only the read-only album report. Never replay pending jobs.
     try{await start('album',{videos:true})}catch(e){restorePage=null;toast(e.message)}
   }else if(view==='stats'&&!state.stats){
-    restorePage=null
-    view='home'
+    try{await start('stats',{reuse:true})}catch(e){restorePage=null;toast(e.message)}
   }
 }
 function applyPage(){

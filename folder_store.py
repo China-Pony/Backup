@@ -7,6 +7,7 @@ import os
 from pathlib import Path, PureWindowsPath
 import re
 import secrets
+import stat
 import tempfile
 import time
 
@@ -22,15 +23,24 @@ INDEX = '.folder-index.json'
 JOURNAL = '.folder-transaction.json'
 
 
-def validate(name):
+_BAD_SEGMENT = re.compile(r'[<>:"|?*\x00-\x1f]')
+
+
+def validate(name, checked=None):
+    # Only repeated segments in this pass are cached. Filesystem checks are never cached here.
     b.check(b.valid_folder(name), '备份路径无效。')
     for part in name.split('/'):
-        b.check(destinations.units(part)<=255, '文件或目录名超过 Windows 的单段长度限制，请先改名：'+name)
+        if checked is not None and part in checked:
+            continue
+        # A Unicode scalar takes at most two UTF-16 code units.
+        if len(part)>127:
+            b.check(destinations.units(part)<=255, '文件或目录名超过 Windows 的单段长度限制，请先改名：'+name)
         reserved = (os.path.isreserved(part) if hasattr(os.path, 'isreserved')
                     else PureWindowsPath(part).is_reserved())
-        b.check(not reserved and not part.endswith((' ', '.'))
-                and not re.search(r'[<>:"|?*\x00-\x1f]', part),
-                'Windows 无法原样保存该名称，请先在手机上改名：' + name)
+        if reserved or part.endswith((' ', '.')) or _BAD_SEGMENT.search(part):
+            raise ValueError('Windows 无法原样保存该名称，请先在手机上改名：' + name)
+        if checked is not None and len(checked)<1024:
+            checked.add(part)
 
 
 def safe(name, root=None):
@@ -55,19 +65,27 @@ def envelope(obj):
 
 
 def read(path):
-    raw = json.loads(path.read_bytes())
+    return decode(path.read_bytes())
+
+
+def decode(payload):
+    raw = json.loads(payload)
     b.check(hashlib.sha256(resume.encode(raw['data'])).hexdigest() == raw['sha256'],
             '文件夹备份清单损坏，已停止以保护现有文件。')
     return raw['data']
 
 
-def load(root=None):
-    path = safe(INDEX, root)
-    if not path.exists():
+def manifest(payload):
+    if payload is None:
         return dict(version=1, device=None, seq=0, revision='', files={}, directories=[], groups={})
-    data = read(path)
+    data = decode(payload)
     b.check(data['version'] == 1 and data['device'], '无法识别文件夹备份清单。')
     return data
+
+
+def load(root=None):
+    path = safe(INDEX, root)
+    return manifest(path.read_bytes() if path.exists() else None)
 
 
 def parents(names):
@@ -84,13 +102,16 @@ def directories(rows):
     return folders | parents(folders) | parents(row[0] for row in rows)
 
 
-def fingerprint(path):
+def fingerprint(path, *, identity=False):
     try:
-        s = path.stat()
+        s = path.lstat()
     except FileNotFoundError:
         return None
-    b.check(path.is_file() and s.st_nlink == 1, '有同名目录或硬链接，已停止：' + path.name)
-    return [s.st_size, s.st_mtime_ns]
+    b.check(stat.S_ISREG(s.st_mode) and s.st_nlink == 1, '有同名目录、链接或硬链接，已停止：' + path.name)
+    result=[s.st_size, s.st_mtime_ns]
+    if identity:
+        result.append(s.st_ino)
+    return result
 
 
 def file_hash(path, out=None):
@@ -109,8 +130,9 @@ def records(root=None, state=None):
     root = b.ROOT if root is None else root
     state = load(root) if state is None else state
     groups = {}
+    checked = set()
     for name, (size, stamp, digest, _, group) in state['files'].items():
-        validate(name)
+        validate(name,checked)
         if group not in groups:
             groups[group] = dict(state['groups'][group], rows=[], hashes={}, bytes=0,
                                  native=True, device=state['device'])
@@ -144,7 +166,14 @@ def local_tree(root=None):
         with os.scandir(folder) as entries:
             for ent in entries:
                 name = prefix + ent.name
-                b.check(not ent.is_symlink() and not ent.is_junction(), '当前备份包含链接：' + name)
+                # On Windows the directory enumeration already contains the attributes,
+                # size and timestamp. Calling is_junction for every photo reopens it.
+                if os.name=='nt':
+                    info=ent.stat(follow_symlinks=False)
+                    if info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                        b.check(not ent.is_symlink() and not ent.is_junction(), '当前备份包含链接：' + name)
+                else:
+                    b.check(not ent.is_symlink(), '当前备份包含链接：' + name)
                 if ent.is_dir(follow_symlinks=False):
                     dirs.add(name)
                     visit(folder/ent.name, name + '/')
@@ -177,8 +206,9 @@ class Plan:
         mirror = mode == 'mirror'
         known_dirs = set(state['directories'])
         aliases = {}
+        checked_parts=set()
         for name in set(phone) | self.dirs | set(self.local) | existing_dirs:
-            validate(name)
+            validate(name,checked_parts)
             b.check(aliases.setdefault(name.casefold(), name) == name,
                     '存在 Windows 无法区分大小写的路径：' + name)
         b.check(not (set(phone) & existing_dirs or self.dirs & self.local.keys()),
@@ -196,7 +226,7 @@ class Plan:
         for name in self.local.keys() - managed.keys():
             b.check(name not in phone and not (mirror and in_scope(name)),
                     '当前备份内有未托管文件，请先移到其他位置：' + name)
-        absent = {n for n in managed if in_scope(n) and n not in phone}
+        absent = {n for n in managed if n not in phone and in_scope(n)}
         self.absent = sorted(absent & self.local.keys())
         self.missing = sorted(absent - self.local.keys())
         self.remove = sorted(absent) if mirror else []

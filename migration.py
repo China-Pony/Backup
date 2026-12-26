@@ -34,8 +34,7 @@ def same_disk(source,target):
 
 
 def fingerprint(path):
-    info=fs.fingerprint(path)
-    return info+[path.stat().st_ino] if info else None
+    return fs.fingerprint(path,identity=True)
 
 
 def sources(root,state):

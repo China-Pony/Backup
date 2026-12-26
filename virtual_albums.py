@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import secrets
 import shutil
+import stat
 import sqlite3
 import tempfile
 
@@ -74,16 +75,44 @@ def scope(volume, device,root=None):
     return hashlib.sha256(f'{volume}\0{relative}\0{device}'.encode()).hexdigest()
 
 
-def initialize(path, report, volume):
+class MemberCheck:
+    """Verify library references without repeatedly walking the same ancestors.
+
+    One instance per read transaction. Only metadata is inspected here. Opening,
+    exporting and verifying originals still use fresh path and volume checks.
+    """
+    def __init__(self):
+        self.checked = set()
+        self.parents = {}
+        self.parts = set()
+
+    def available(self, entry):
+        name, size, _, modified = entry
+        try:
+            fs.validate(name,self.parts)
+            folder, _, leaf = name.rpartition('/')
+            if folder not in self.parents:
+                prefix=fs.LIVE+'/'+folder if folder else fs.LIVE
+                self.parents[folder]=destinations.native(fs.safe(prefix))
+            # lstat is required for link count (not supplied by Windows scandir).
+            info=(self.parents[folder]/leaf).lstat()
+            return (stat.S_ISREG(info.st_mode) and info.st_nlink==1
+                    and not getattr(info,'st_file_attributes',0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                    and info.st_size==size and info.st_mtime_ns==modified)
+        except (OSError,ValueError):
+            return False
+
+
+def initialize(path, report, volume, *, defer=False):
     report['_volume'] = volume
     report['_scope'] = scope(volume, report['_device'])
     report['_unavailable'] = set()
     report['collections'] = []
-    if not report['_device'] or not path.exists():
+    if defer or not report['_device'] or not path.exists():
         return
     b.notify('phase', label='检查我的相册引用')
     with database(path) as db:
-        report['collections'] = read_all(db, report, inspected=set())
+        report['collections'] = read_all(db, report, inspected=MemberCheck())
     destinations.check(b.ROOT, volume)
 
 
@@ -106,12 +135,10 @@ def resolve(db, report, key, inspected=None):
         if i is None and counts[size, digest] == 1:
             i = report['_unique'].get((size, digest))
         if i is not None and entries[i][1:3] == (size, digest):
-            if inspected is not None and i not in inspected:
-                inspected.add(i)
+            if inspected is not None and i not in inspected.checked:
+                inspected.checked.add(i)
                 b.notify('checkpoint')
-                try:
-                    gallery.photo_path(entries[i])
-                except (OSError, ValueError):
+                if not inspected.available(entries[i]):
                     report['_unavailable'].add(i)
             if i not in report['_unavailable']:
                 matched[i] = member

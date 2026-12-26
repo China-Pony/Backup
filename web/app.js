@@ -210,15 +210,26 @@ function go(next,menu=false) {
   restorePage=null
   if(next!=='gallery') { mobileScope=''; showGalleryTools=false }
   view = next
+  // When navigating during a long check, load the requested read-only view
+  // once that task finishes. Never repeat an interrupted task or launch a write.
+  pendingLibrary=state.busy&&['mobile','gallery','stats'].includes(next)&&
+    ({mobile:'mobile',gallery:'album',stats:'stats'})[next]!==state.job?.kind?next:''
   revision = ''
   paint()
   window.scrollTo(0, 0)
   storePage()
-  if(next==='returnPhone'&&rtReady()&&(!state.returnScan||!rtChoice.size)&&!state.returnResult)start('returnScan').catch(e=>toast(e.message))
-  if(next==='mobile'&&!state.busy&&(!album?.mobile||state.album!==album.id||state.preview?.mobile))
-    start('mobile').catch(e=>toast(e.message))
-  if (next==='gallery' && !state.album && !state.busy) start('album',{videos:true}).catch(e=>toast(e.message))
-  if (next==='stats' && !state.stats && !state.busy) start('stats').catch(e=>toast(e.message))
+  if(next==='returnPhone'&&state.autoRestoreCheck!==false&&rtReady()&&!state.returnScan&&!state.returnResult)start('returnScan').catch(e=>toast(e.message))
+  if(next==='mobile'&&!state.busy&&(!state.hasMobileIndex||state.preview?.mobile))
+    start('mobile',{browse:true}).catch(e=>toast(e.message))
+  if(next==='gallery'&&!state.busy){
+    if(state.albumDeferred)action('start',{kind:'album',expand:state.album}).catch(e=>toast(e.message))
+    else if(!state.album)start('album',{videos:true}).catch(e=>toast(e.message))
+  }
+  if(next==='stats'&&!state.stats&&!state.busy)start('stats',{reuse:true}).catch(e=>toast(e.message))
+  if(!state.busy&&!pending&&(
+      (['mobile','gallery'].includes(next)&&state.album&&state.album!==album?.id)||
+      (next==='stats'&&state.stats&&dashboard?.id!==state.stats)||
+      (next==='returnPhone'&&state.returnScan&&rtReport?.id!==state.returnScan)))wakePage()
 }
 let pendingLibrary=''
 async function update(op = 'state', data = {}) {
@@ -244,6 +255,10 @@ async function update(op = 'state', data = {}) {
     album=null
     nearby.clear()
     filmCache.clear()
+    clearThumbnailMemory()
+    photoRangeKey=''
+    photoRangeAnalysis=filteredSelection=null
+    photoRows=[]
     aiResult=null
     if($('#visionPanel')) close()
     clearTimeout(draftTimer)
@@ -264,15 +279,29 @@ async function update(op = 'state', data = {}) {
   if(pendingLibrary&&!state.busy){
     const target=pendingLibrary
     pendingLibrary=''
-    if(target===view&&!state.album&&!state.preview&&!state.problem&&state.storage){
-      await start(view==='mobile'?'mobile':'album',{videos:true})
-      return
+    if(target===view&&!state.problem&&state.storage){
+      if(view==='stats'&&!state.stats){
+        await start('stats',{reuse:true})
+        return
+      }
+      if(!state.preview&&(view==='mobile'?!state.hasMobileIndex:view==='gallery'&&!state.album)){
+        await start(view==='mobile'?'mobile':'album',{videos:true,browse:true})
+        return
+      }
     }
   }
   setLanguage(state.language)
   if(state.updates&&!checkedRelease&&!state.busy){
     checkedRelease=true
     checkRelease(false).catch(()=>{})
+  }
+  if(view==='stats'&&enteredOnline&&!state.busy&&!state.stats&&!state.problem&&state.storage&&op==='ping'){
+    await start('stats',{reuse:true})
+    return
+  }
+  if(view==='gallery'&&!state.busy&&state.albumDeferred&&state.job?.kind==='mobile'){
+    await action('start',{kind:'album',expand:state.album})
+    return
   }
   if (['gallery','mobile'].includes(view) && state.album && (state.album!==album?.id||state.collectionVersion!==album?.collectionVersion) && !state.busy) {
     const report=await call('report',{kind:'album',id:state.album})
@@ -296,7 +325,7 @@ async function update(op = 'state', data = {}) {
     revision=''
   }
   if(view==='returnPhone'&&!state.busy){
-    if(enteredOnline&&rtReady()&&!state.returnScan&&!state.returnResult&&op!=='start'){
+    if(enteredOnline&&state.autoRestoreCheck!==false&&rtReady()&&!state.returnScan&&!state.returnResult&&op!=='start'){
       await start('returnScan')
       return
     }
@@ -332,7 +361,8 @@ async function poll() {
     await pollFailure(e)
   } finally {
     polling=false
-    if(!pending)schedulePoll(wakeSoon?0:pollErrors?Math.min(12000,800*2**Math.min(pollErrors,4)):state?.busy?550:2800)
+    const fast=state?.busy&&['album','mobile','stats','returnScan','refresh'].includes(state.job?.kind)&&state.job.elapsed<2
+    if(!pending)schedulePoll(wakeSoon?0:pollErrors?Math.min(12000,800*2**Math.min(pollErrors,4)):fast?150:state?.busy?550:2800)
   }
 }
 let monitorId='', monitorAt=0
@@ -343,7 +373,7 @@ async function action(op, data = {}) {
     await update(op, data)
   } finally {
     pending = false
-    schedulePoll(450)
+    schedulePoll(state?.busy&&['album','mobile','stats','returnScan','refresh'].includes(state.job?.kind)?90:450)
   }
 }
 function start(kind, extra = {}) {
@@ -464,10 +494,11 @@ function paint() {
   const rev = JSON.stringify([
     view,
     s.connection,
-    s.phone,s.profiles,
+    // Battery and free-space telemetry must not rebuild a gallery or lose its scroll position.
+    ['gallery','mobile','stats','history','search'].includes(view)?null:s.phone,s.profiles,
     s.locationId,s.wireless,s.language,s.updates,s.theme,s.welcome,s.standalone,s.tray,s.trayStatus,s.windowMode,s.recoveryHold,s.patrol,s.rules,
     s.mobileWarning,s.album,s.alerts,s.limit,s.stats,s.space,s.autoNote,s.interval,s.chargingOnly,s.batteryMin,s.remind,s.activity,
-    s.returnScan,s.returnPlan,s.returnResult,s.audit, s.omissions, s.duplicates, s.automatic, s.health?.checked, s.transfer, s.versions,
+    s.autoRestoreCheck,s.returnScan,s.returnPlan,s.returnResult,s.audit, s.omissions, s.duplicates, s.automatic, s.health?.checked, s.transfer, s.versions,
     s.storage?.exists,
     s.storage?.current,
     s.storage?.recycle,
@@ -796,7 +827,7 @@ document.addEventListener('input',e=>{
   uiPreference('tile',2,gridSize)
 })
 function galleryPage() {
-  const ready=!state.busy&&state.album&&state.album===album?.id
+  const ready=!state.busy&&!state.albumDeferred&&state.album&&state.album===album?.id
   const head=`<section class="panel library"><div class="headline"><h2>本地相册</h2>
     ${ready?button('galleryTools','图库工具','link','sliders',`aria-controls="galleryActions" aria-expanded="${showGalleryTools}"`):''}
     <div class="actions" id="galleryActions">
@@ -850,24 +881,27 @@ function drawPhotos() {
   if (!$('#photos')) return
   drawPageBack()
   const q=photoQ.toLowerCase().trim()
-  const extra=studioMatch()
   const pane=$('#virtualPane')
-  const filterKey=JSON.stringify([album.id,collectionId,addingId,mobileScope,photoQ,photoOrder,photoFilter,photoMonth])
+  const filterKey=JSON.stringify([album.id,album.collectionVersion,collectionId,addingId,mobileScope,q,photoOrder,photoFilter,photoMonth])
   const sameRows=photoRangeKey===filterKey&&photoRangeAnalysis===aiResult
   const anchor=sameRows?pane?.topTile():0
   if(!sameRows) rangeStart=null
   photoRangeKey=filterKey
   photoRangeAnalysis=aiResult
-  const matches=i=>extra(i)||!photoFilter||photoFilter===album.origins[i]||
-    (photoFilter==='photos'&&album.kinds[i]==='照片')||(photoFilter==='videos'&&album.kinds[i]==='视频')||
-    (photoFilter==='large'&&album.items[i][1]>100000000)||(photoFilter==='similar'&&groupByPhoto.has(i))
-  photoRows=collectionRows().filter(i=>(!aiResult||aiResult.rank.has(i))&&matches(i)&&(!q||[album.items[i][0],markOf(i).tags,markOf(i).note].some(v=>v?.toLowerCase().includes(q))) && album.items[i][2].startsWith(photoMonth))
-  photoRows.sort((a,b)=>photoOrder==='big'?album.items[b][1]-album.items[a][1]:
-    album.items[a][2].localeCompare(album.items[b][2])*(photoOrder==='old'?1:-1))
-  if(photoFilter==='similar') photoRows.sort((a,b)=>groupByPhoto.get(a)-groupByPhoto.get(b))
-  if(aiResult)photoRows.sort((a,b)=>aiResult.rank.get(a)-aiResult.rank.get(b))
-  filteredSelection=(photoRows.length===album.items.length||!canFilterPicks())?null:new Set(photoRows)
-  // Recount on filter changes only. Scrolling a large grid reuses the total.
+  if(!sameRows||photoFilter.startsWith('rule-')){
+    const extra=studioMatch()
+    const matches=i=>!photoFilter||photoFilter===album.origins[i]||extra(i)||
+      (photoFilter==='photos'&&album.kinds[i]==='照片')||(photoFilter==='videos'&&album.kinds[i]==='视频')||
+      (photoFilter==='large'&&album.items[i][1]>100000000)||(photoFilter==='similar'&&groupByPhoto.has(i))
+    photoRows=collectionRows().filter(i=>(!aiResult||aiResult.rank.has(i))&&matches(i)&&album.items[i][2].startsWith(photoMonth)&&
+      (!q||[album.items[i][0],markOf(i).tags,markOf(i).note].some(v=>v?.toLowerCase().includes(q))))
+    photoRows.sort((a,b)=>photoOrder==='big'?album.items[b][1]-album.items[a][1]:
+      album.items[a][2].localeCompare(album.items[b][2])*(photoOrder==='old'?1:-1))
+    if(photoFilter==='similar')photoRows.sort((a,b)=>groupByPhoto.get(a)-groupByPhoto.get(b))
+    if(aiResult)photoRows.sort((a,b)=>aiResult.rank.get(a)-aiResult.rank.get(b))
+    filteredSelection=(photoRows.length===album.items.length||!canFilterPicks())?null:new Set(photoRows)
+  }
+  // Selection may also be restored by the back button.
   hiddenPicks=0
   if(filteredSelection)for(const id of picked)if(!filteredSelection.has(id))hiddenPicks++
   if (photoStart>=photoRows.length) photoStart=0
@@ -893,16 +927,27 @@ function drawPhotos() {
   selectionBar()
   loadTiles()
 }
+// Cap concurrent reads across scroll events, not per screenful. Drop off-screen work.
+let tileQueue=[],tileReads=0
 function loadTiles(){
-  const queue=[...document.querySelectorAll('#photos .photo-box')]
-  async function load() {
-    while(queue.length && queue[0].isConnected) {
-      const box=queue.shift()
-      await fillPhoto(box,+box.dataset.index,false)
-    }
+  tileQueue=[...document.querySelectorAll('#photos .photo-box:not([data-loading])')]
+  const pane=$('#virtualPane')
+  if(pane){
+    const top=pane.getBoundingClientRect().top
+    const positions=new Map(tileQueue.map(box=>[box,box.getBoundingClientRect()]))
+    const priority=box=>positions.get(box).bottom<=top?1:0
+    tileQueue.sort((a,b)=>priority(a)-priority(b))
   }
-  load()
-  load()
+  flushTiles()
+}
+function flushTiles(){
+  while(tileReads<2&&tileQueue.length){
+    const box=tileQueue.shift()
+    if(!box.isConnected||!album)continue
+    box.dataset.loading='true'
+    tileReads++
+    fillPhoto(box,+box.dataset.index,false).finally(()=>{tileReads--;flushTiles()})
+  }
 }
 async function fillPhoto(box,index,large) {
   try {
@@ -921,7 +966,8 @@ async function fillPhoto(box,index,large) {
     }
     const r=await previewData(index,large,box.clientWidth*devicePixelRatio<=180)
     if (!box.isConnected) return
-    const url=URL.createObjectURL(new Blob([Uint8Array.from(atob(r.data),c=>c.charCodeAt(0))],{type:'image/jpeg'}))
+    const pixels=Uint8Array.fromBase64?Uint8Array.fromBase64(r.data):Uint8Array.from(atob(r.data),c=>c.charCodeAt(0))
+    const url=URL.createObjectURL(new Blob([pixels],{type:'image/jpeg'}))
     const img=new Image()
     img.alt=album.items[index][0]
     img.onload=img.onerror=()=>URL.revokeObjectURL(url)
@@ -1098,6 +1144,7 @@ function settingsPage(){
     </fieldset>
     <label class="pick"><input id="standalone" type="checkbox" ${s.standalone?'checked':''}>优先使用 WebView2 原生窗口</label>
     <p class="sub">下次启动时生效。原生窗口不可用时改用默认浏览器。</p>
+    <label class="pick"><input id="autoRestoreCheck" type="checkbox" ${s.autoRestoreCheck!==false?'checked':''}>进入「恢复到手机」时自动检查原手机</label>
     <label class="pick"><input id="tray" type="checkbox" ${s.tray?'checked':''}>关闭窗口后继续在系统托盘运行</label>
     <p class="sub">${esc(s.trayStatus)} 仅运行你已开启的计划，右键托盘图标可退出。关机倒计时需要保持窗口打开。</p>
     <div class="between space"><small>当前使用 ${s.windowMode==='native'?'WebView2 原生窗口':'浏览器兼容模式'}</small>
@@ -1120,7 +1167,7 @@ document.addEventListener('change',async e=>{
     catch(err){revision='';paint();toast(err.message)}
     return
   }
-  if(!['standalone','tray','language','updates'].includes(el.id)) return
+  if(!['standalone','tray','language','updates','autoRestoreCheck'].includes(el.id)) return
   try { await action('appearance',{[el.id]:el.tagName==='SELECT'?el.value:el.checked}); if(el.id==='language') location.reload() }
   catch(err){revision='';paint();toast(err.message)}
 })
@@ -1232,14 +1279,16 @@ const when=t=>t?new Date(t*1000).toLocaleString('zh-CN',{hour12:false}):'暂无�
 function statsPage() {
   const r=state.stats===dashboard?.id?dashboard:null
   const head=`<section class="panel stats-summary"><div class="headline"><h2>相册与备份</h2><div class="actions">${button('statsRefresh','刷新统计','secondary','refresh',disabled())}${button('spaceOptions','空间释放助手','primary','phone',disabled())}</div></div>
-    <p class="sub">${esc(state.destination)} ${r?' · '+esc(r.date):''}</p>`
+    <p class="sub">${esc(state.destination)} ${r?' · '+esc(r.date):''}</p>
+    ${r?.indexOnly?`<p class="sub" id="statsIndex">${uiLabel('快速浏览 · 按备份索引汇总，未遍历硬盘或手机。点「刷新统计」核对实时占用及手机变化。','Index only. Refresh statistics to check both devices.')}</p>`:''}
+    ${r?.cached||r?.fromScan?`<p class="alert" id="statsSnapshot">${icon('clock')}<span>${r.cached?uiLabel('上次统计','Last snapshot'):uiLabel('沿用本次手机清单','Recent phone scan')} · ${esc(r.fromScan||r.date)}　${uiLabel('如有文件变动，请点「刷新统计」重新核对。','Refresh statistics to check for changes.')}</span></p>`:''}`
   if (!r) return head+`<p class="space">${state.busy?'正在读取目录…':'刷新统计可查看当前备份，连接手机后还可查看所选目录的备份覆盖率。'}</p></section>`
   const p=r.phone, d=r.local
   const source=p && chartSource==='phone'?p:d
   const rate=p?.count?100*(p.count-r.pending)/p.count:null
   const percent=rate===null?'':rate<100&&rate>99.99?'>99.99':rate>0&&rate<0.01?'<0.01':String(+rate.toFixed(2))
-  const cards=[['手机所选目录',p?size(p.size):'未连接',p?num(p.count)+' 个文件':'当前显示本地统计'],
-    ['当前备份',size(d.size),num(d.count)+' 个文件'],['重复数据',size(r.duplicates),num(r.extra)+' 份额外副本'],['回收区',size(r.trash),num(r.trashCount)+' 个版本']]
+  const cards=[['手机所选目录',p?size(p.size):state.connection==='online'?'待刷新':'未连接',p?num(p.count)+' 个文件':'当前显示本地统计'],
+    ['当前备份',size(d.size),num(d.count)+' 个文件'],['重复数据',size(r.duplicates),num(r.extra)+' 份额外副本'],['回收区',r.indexOnly?'—':size(r.trash),r.indexOnly?'刷新后显示':num(r.trashCount)+' 个版本']]
   const bars=source.groups[chartKey]
   const graph=bars.length?bars.slice(0,12).map(([name,count,bytes])=>`<div class="stat-bar"><div class="between"><b class="grow">${esc(name)}</b><small>${(100*bytes/(source.size||1)).toFixed(1)}% · ${num(count)} 项 · ${size(bytes)}</small></div><progress aria-label="${esc(name)}占用空间" value="${bytes}" max="${source.size||1}"></progress></div>`).join(''):'<p>没有可显示的文件。</p>'
   return head+`<div class="stat-cards">${cards.map(([k,v,n])=>`<div><span>${icon(({'手机所选目录':'phone','当前备份':'drive','重复数据':'photo','回收区':'archive'})[k])}${k}</span><strong>${v}</strong><small>${n}</small></div>`).join('')}</div>
@@ -1252,7 +1301,7 @@ function statsPage() {
       <div class="grow">
         ${rate!==null?`<h3>预计已覆盖 ${num(p.count-r.pending)} / ${num(p.count)} 个文件</h3>
           <p class="sub">按路径、大小和修改时间估算，未重新校验内容。</p>`:
-          `<h3>${p?'所选目录暂无文件':'当前为本地统计'}</h3><p class="sub">连接手机并刷新统计后可查看所选目录的备份覆盖率。</p>`}
+          `<h3>${p?'所选目录暂无文件':'当前为本地统计'}</h3><p class="sub">${state.connection==='online'?'点击「刷新统计」可查看所选目录的备份覆盖率。':'连接手机并刷新统计后可查看所选目录的备份覆盖率。'}</p>`}
         <p class="sub">当前备份含历史保留项，重复量来自本地索引。${r.abnormal?'<b class="issue">未计入 '+num(r.abnormal)+' 项本地异常。</b>':''}</p>
       </div>
       ${rate===null?'':`<div class="pending-summary"><small>待备份</small><b>${num(r.pending)} 项 · ${size(r.pendingBytes)}</b></div>`}

@@ -50,6 +50,15 @@ async function check() {
         if(view==='mobile') {
           await page.locator('#mobileGrid .mobile-card').first().waitFor()
           if(width===320) {
+            await page.locator('#mobileIndexOnly').waitFor()
+            const mobileId=await page.evaluate(()=>state.album)
+            assert.ok(await page.evaluate(()=>state.albumDeferred))
+            await page.locator('.mobile-tile').first().click()
+            await page.waitForFunction(()=>view==='gallery'&&photoRows.length>0&&!state.busy&&!state.albumDeferred)
+            assert.equal(await page.evaluate(()=>state.album),mobileId)
+            await backTo('手机相册')
+            await page.locator('#mobileGrid .mobile-card').first().waitFor()
+            assert.equal(await page.evaluate(()=>state.album),mobileId)
             await click('mobileRead')
             await page.waitForFunction(()=>album?.mobile?.date&&!state.busy)
           }
@@ -75,6 +84,11 @@ async function check() {
           }
         }
         if(view==='stats'){
+          if(width===320){
+            await page.locator('#statsIndex').waitFor()
+            await click('statsRefresh')
+            await page.waitForFunction(()=>!state.busy&&dashboard?.id===state.stats&&!dashboard?.indexOnly)
+          }
           assert.match(await page.locator('.coverage-ring').getAttribute('aria-label'),/估算覆盖率/)
         }
         if(view==='tools'){
@@ -300,6 +314,13 @@ async function check() {
     await page.locator('dialog').waitFor({state:'hidden'})
     await click('virtualMode')
     await page.waitForSelector('#virtualPane img')
+    assert.ok(await page.evaluate(()=>thumbMemory.size>0&&thumbMemory.size<=160))
+    assert.ok(await page.evaluate(()=>{
+      const first=document.querySelector('#virtualPane .photo-tile')
+      const before=photoRows
+      document.querySelector('#virtualPane').resizeTiles()
+      return first===document.querySelector('#virtualPane .photo-tile')&&before===photoRows
+    }))
     await page.evaluate(()=>{document.querySelector('#virtualPane').scrollTop=99999})
     await page.waitForFunction(()=>photoStart>0)
     await page.locator('#tileSize').press('ArrowRight')
@@ -525,6 +546,8 @@ async function check() {
     await click('saveCollection')
     await page.waitForFunction(()=>document.querySelectorAll('.album-tabs button').length===1)
     await click('similar')
+    await page.waitForFunction(()=>!state.busy&&state.job?.kind==='album')
+    assert.equal(await page.evaluate(()=>state.job.status),'success',await page.evaluate(()=>state.job.message))
     await click('showSimilar')
     await click('photo')
     await page.locator('#exif summary').click()

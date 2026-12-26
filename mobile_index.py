@@ -107,7 +107,7 @@ def read(path, device, state):
     return None
 
 
-def capture(path, device, state, rows, subset=None):
+def capture(path, device, state, rows, subset=None, *, refresh_labels=True):
     """Collect only selected media metadata. Never use this cache as a backup plan."""
     items={n:[s,t] for n,s,t in rows if media(n)}
     old=read(path,device,state)
@@ -129,7 +129,14 @@ def capture(path, device, state, rows, subset=None):
     except (OSError,ValueError,subprocess.SubprocessError):
         stars={n.casefold() for n in old['stars']} if old else set()
         favorites_ok=False
-    labels=old.get('labels',{}) if subset else buckets(items)
+    # The MediaStore labels query returns one line per photo. A normal backup
+    # already has an authoritative file list. Only the explicit album refresh
+    # needs to discover display aliases. New paths get their real folder names.
+    if subset or not refresh_labels:
+        folders={parent_of(name) for name in items}
+        labels={p:v for p,v in (old or {}).get('labels',{}).items() if p in folders}
+    else:
+        labels=buckets(items)
     b.notify('checkpoint')
     b.check(b.connect()==device,'手机已更换，未保存本次相册清单。')
     data=dict(version=1,device=device,scope=policy(state),items=items,dirs=sorted(dirs),labels=labels,
@@ -160,18 +167,36 @@ def selection(report, request, device, state):
     return paths
 
 
-def build(report, snapshot, state):
-    disk=fs.load()
+def from_inventory(rows,device,stamp,old):
+    """In-memory, display-only projection of a recent complete inventory."""
+    items={n:[size,modified] for n,size,modified in rows if media(n)}
+    previous=old or {}
+    prior=set(previous.get('dirs',()))
+    dirs={n for n in rows.directories if visible(n) and (personal(n) or n.casefold() in SYSTEM or n in prior)}
+    return dict(device=device,items=items,dirs=sorted(dirs),
+                stars=[n for n in previous.get('stars',()) if n in items],
+                favoritesOK=False,fromScan=True,labels=previous.get('labels',{}),
+                date=time.strftime('%Y-%m-%d %H:%M:%S',time.localtime(stamp)))
+
+
+def build(report, snapshot, state, *, disk=None, index_only=False):
+    if disk is None:
+        disk=fs.load()
     b.check(disk['revision']==report['_revision'],'备份内容已变化，请刷新。')
-    local,local_dirs=fs.local_tree()
     files=disk['files']
+    if index_only:
+        local,local_dirs=files,set(disk['directories'])
+    else:
+        local,local_dirs=fs.local_tree()
     actual={name:i for i,(name,size,digest,mtime) in enumerate(report['entries'])
-            if local.get(name)==[size,mtime] and visible(name)}
+            if (index_only or local.get(name)==[size,mtime]) and visible(name)}
     items=snapshot['items'] if snapshot else {}
     stars=set(snapshot['stars']) if snapshot else set()
     roots=b.normalize_roots(state['roots'])
+    prefixes=tuple(r+'/' for r in roots if r!=b.ROOT_MEDIA)
+    loose=b.ROOT_MEDIA in roots
     def in_scope(name):
-        return any(b.covers(r,name) for r in roots) and not policies.excluded(state['rules'],name,files[name][0])
+        return (name.startswith(prefixes) or loose and b.covers(b.ROOT_MEDIA,name)) and not policies.excluded(state['rules'],name,files[name][0])
     saved={n for n in actual if in_scope(n)}
     matched={n for n in items if n in actual and files[n][:2]==items[n]}
     todo=items.keys()-matched
@@ -185,24 +210,25 @@ def build(report, snapshot, state):
             changes[name]=['仅电脑',name,files[name][0],None]
     report['_mobileChanges']=changes
     report['_mobileStars']=stars
+    # A file can occur in the summary, videos, favorites and several ancestors.
+    videos={name for name in items.keys()|saved if insights.category(name)=='视频'}
     def group(label,category,path,phone,pc,selectable=False):
         pending=phone & todo
         indices=sorted((actual[n] for n in pc),key=lambda i:report['items'][i][2],reverse=True)
         cover=next((i for i in indices if report['kinds'][i]=='照片'),indices[0] if indices else None)
         basis=phone if snapshot else pc
-        videos=sum(insights.category(n)=='视频' for n in basis)
+        video_count=len(basis & videos)
         size=sum(items[n][0] if snapshot else files[n][0] for n in basis)
         groups.append(dict(label=label,category=category,path=path,rows=indices,cover=cover,
                            offlineOnly=bool(snapshot and path and not selectable),
-                           count=len(basis),videos=videos,size=size,pending=len(pending),
+                           count=len(basis),videos=video_count,size=size,pending=len(pending),
                            pendingBytes=sum(items[n][0] for n in pending),
                            extra=len(pc-phone) if snapshot else 0,selectable=selectable,
                            new=bool(path and path!=b.ROOT_MEDIA and path not in local_dirs and selectable)))
     all_phone=set(items)
     group('全部媒体','汇总','',all_phone,saved)
     group('手机收藏','汇总','',stars,stars & matched)
-    group('视频','汇总','',{n for n in items if insights.category(n)=='视频'},
-          {n for n in saved if insights.category(n)=='视频'})
+    group('视频','汇总','',all_phone & videos,saved & videos)
     directories=set(snapshot['dirs'] if snapshot else ())
     offline_dirs={p for p in local_dirs.intersection(disk['directories']) if personal(p) and visible(p)
                   and any(p==r or p.startswith(r+'/') for r in roots) and not policies.excluded(state['rules'],p)}
@@ -243,7 +269,8 @@ def build(report, snapshot, state):
                 candidates[0]['possibleSource']=former[signature][0]
     report['_mobileDevice']=snapshot['device'] if snapshot else None
     report['_mobileScope']=policy(state)
-    report['mobile']=dict(date=snapshot['date'] if snapshot else '',groups=groups,
+    report['mobile']=dict(date=snapshot['date'] if snapshot else '',groups=groups,indexOnly=index_only,
+                          fromScan=bool(snapshot and snapshot.get('fromScan')),
                           favoritesOK=bool(snapshot and snapshot['favoritesOK']),
                           matched=len(matched),saved=len(saved),roots=roots)
 

@@ -146,9 +146,15 @@ def view(obj, report):
                 rules=obj['rules'],draft=[report['_positions'][k] for k in obj['draft'] if k in report['_positions']])
 
 
-def initialize(path,report):
-    report['_keys']=[key(e) for e in report['entries']]
-    report['_positions']={k:i for i,k in enumerate(report['_keys'])}
+def initialize(path,report,*,library=None):
+    # Static entry keys can be reused. Always reload drafts, marks and rules from SQLite.
+    if library is not None and library.studio_keys and library.studio_keys[0] is report['entries']:
+        _,report['_keys'],report['_positions']=library.studio_keys
+    else:
+        report['_keys']=[key(e) for e in report['entries']]
+        report['_positions']={k:i for i,k in enumerate(report['_keys'])}
+        if library is not None and library.gallery and library.gallery['entries'] is report['entries']:
+            library.studio_keys=(report['entries'],report['_keys'],report['_positions'])
     if report.get('_device'):
         report['studio']=dict(marks={},rules=[],draft=[])
     if report.get('_device') and path.exists():
@@ -215,7 +221,7 @@ def action(path,report,data):
         else:
             raise ValueError('未知整理操作。')
         write(db,scope,obj)
-        result=dict(studio=view(obj,report),collections=va.read_all(db,report,inspected=set()))
+        result=dict(studio=view(obj,report),collections=va.read_all(db,report,inspected=va.MemberCheck()))
         save(path,report,db,obj)
     report.update(result)
     return result

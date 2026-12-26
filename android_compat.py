@@ -22,6 +22,7 @@ COMMON=('DCIM','Pictures','Movies','Download','Downloads','MIUI/Gallery/cloud/ow
 PROBE=r"""cd /sdcard || exit 1
 if [ -r . ] && [ -x . ]; then echo storage; fi
 echo "scan:$(toybox find . -maxdepth 0 -printf '%s %T@' 2>/dev/null)"
+if [ "$(toybox find . -maxdepth 0 -name . -prune -print 2>/dev/null)" = . ]; then echo prune; fi
 echo "stat:$(find . -maxdepth 0 -exec sh -c 'stat -c "%s %Y" "$1"' sh {} + 2>/dev/null)"
 if [ "$(printf 'abc' | toybox dd bs=1 skip=1 2>/dev/null)" = bc ]; then echo seek; fi
 if [ "$(printf 'abc' | cat)" = abc ]; then echo cat; fi
@@ -29,7 +30,7 @@ if [ "$(printf '/dev/null\0' | toybox xargs -0 -n 64 toybox sha256sum -b 2>/dev/
 if (cd /system && printf 'bin/sh\0' | toybox tar -cf - --null -T - >/dev/null 2>/dev/null); then echo tar; fi
 if command -v content >/dev/null; then echo media; fi
 """+'for d in '+' '.join(map(shlex.quote,COMMON))+'; do if [ -d "$d" ]; then echo "dir:$d"; fi; done; echo end'
-FEATURES=('storage','scan','stat','seek','cat','hash','tar','media')
+FEATURES=('storage','scan','stat','seek','cat','hash','tar','media','prune')
 
 
 def capabilities(raw):

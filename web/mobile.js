@@ -23,14 +23,15 @@ function mobilePage(){
   const all=data.groups[0],personal=data.groups.filter(g=>g.category==='我的相册')
   const fresh=data.date, pc=fresh?data.matched:data.saved
   return `<section class="panel mobile-head">${heading}
-    <p class="sub">${online?'手机在线':'离线浏览'} · ${fresh?'上次完整读取 '+esc(fresh):'尚未读取此范围的手机相册，当前展示电脑备份'} · ${data.roots.length} 个备份目录</p>
+    <p class="sub">${online?'手机在线':'离线浏览'} · ${fresh?(data.fromScan?'沿用手机清单 ':'上次完整读取 ')+esc(fresh):'尚未读取此范围的手机相册，当前展示电脑备份'} · ${data.roots.length} 个备份目录</p>
+    ${data.indexOnly?'<p class="sub" id="mobileIndexOnly">快速浏览 · 根据本地索引显示。点「刷新本地」检查磁盘文件，点「读取手机相册」更新手机内容。</p>':''}
     <div class="metrics">${[
       ['个人相册',num(personal.length)+' 个'],[fresh?'手机媒体':'本地媒体',num(all.count)],
       [fresh?'已匹配':'可浏览',num(pc)],['待同步',fresh?num(all.pending)+' 项':'—']
     ].map(([k,v])=>`<div><p>${k}</p><b>${v}</b></div>`).join('')}</div>
     ${fresh?`<div class="between"><progress aria-label="媒体匹配进度" max="${all.count||1}" value="${pc}"></progress>
     <small>${all.count?(100*pc/all.count).toFixed(1)+'% · ':''}待同步 ${size(all.pendingBytes)} · 仅电脑 ${num(all.extra)} 项</small></div>`:''}
-    ${fresh&&!data.favoritesOK?'<p class="alert warning">手机未返回完整的系统收藏，若有上次记录则暂时保留。</p>':''}
+    ${data.fromScan?'<p class="sub">系统收藏和相册别名沿用上次记录。点「读取手机相册」更新。</p>':fresh&&!data.favoritesOK?'<p class="alert warning">手机未返回完整的系统收藏，若有上次记录则暂时保留。</p>':''}
     ${state.mobileWarning?`<p class="alert warning">${esc(state.mobileWarning)}</p>`:''}
     <details class="space"><summary>统计范围与同步说明</summary>
     <p class="sub">只统计已选择目录中的可见照片和视频，按路径、大小和时间戳匹配。父目录包含子目录，汇总已去重。手机收藏来自 Android 媒体库，与电脑收藏独立。云端占位、应用私密分类和隐藏目录不在此相册视图内。</p>

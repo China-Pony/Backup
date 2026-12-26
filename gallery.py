@@ -2,6 +2,7 @@
 import base64
 from contextlib import contextmanager, nullcontext
 from datetime import datetime
+import hashlib
 import io
 import json
 import os
@@ -74,36 +75,55 @@ def metadata(path):
             yield im.getexif(), im.format, im.width, im.height
 
 
-def capture(path):
-    with metadata(path) as (info, _, _, _):
-        details = info.get_ifd(34665) if 34665 in info else {}
-        stamp = details.get(36867) or info.get(36867) or details.get(36868)
-        if stamp:
-            return datetime.strptime(stamp.strip(), '%Y:%m:%d %H:%M:%S').isoformat(' ')
+def capture_time(info):
+    details = info.get_ifd(34665) if 34665 in info else {}
+    stamp = details.get(36867) or info.get(36867) or details.get(36868)
+    if stamp:
+        return datetime.strptime(stamp.strip(), '%Y:%m:%d %H:%M:%S').isoformat(' ')
     return ''
 
 
-def scan(cache, dates=False, videos=False, similar=False, prior_rows=None):
+def capture(path):
+    with metadata(path) as (info, _, _, _):
+        return capture_time(info)
+
+
+def optional_bytes(path):
+    try:
+        return path.read_bytes()
+    except OSError:
+        return b''
+
+
+def mapping(raw):
+    try:
+        result=json.loads(raw) if raw else {}
+        return result if isinstance(result,dict) else {}
+    except ValueError:
+        return {}
+
+
+def scan(cache, dates=False, videos=False, similar=False, prior_rows=None, *, view=None):
     b.check(not (dates or similar) or Image, '读取拍摄时间需要 Pillow。')
-    state = fs.load()
+    state = view.state if view is not None else fs.load()
     files = state['files']
-    entries, items = [], []
-    try:
-        saved = json.loads(cache.read_text(encoding='utf8'))
-        if not isinstance(saved, dict):
-            saved = {}
-    except (ValueError, OSError):
-        saved = {}
     cameras=cache.with_name('cameras.json')
-    try:
-        camera=json.loads(cameras.read_text(encoding='utf8'))
-        if type(camera)!=dict:
-            camera={}
-    except (ValueError,OSError):
-        camera={}
+    date_bytes=optional_bytes(cache)
+    camera_bytes=optional_bytes(cameras)
+    key=(videos,hashlib.sha256(date_bytes).digest(),hashlib.sha256(camera_bytes).digest())
+    if view is not None and not dates and not similar and view.gallery_key==key:
+        # Membership, edit state, volume and authorization tokens are always rebuilt.
+        return dict(view.gallery,id=secrets.token_hex(12),reused=len(view.gallery['items']))
+    entries, items = [], []
+    saved=mapping(date_bytes)
+    camera=mapping(camera_bytes)
     pairs=studio.groups(files)
-    photos = [(n, v) for n, v in files.items() if insights.category(n)=='照片'
-              or videos and insights.category(n)=='视频']
+    photos=[]
+    for n,v in files.items():
+        kind=insights.category(n)
+        if kind=='照片' or (videos and kind=='视频'):
+            photos.append((n,v,kind))
+    by_folder={}
     kinds=[]
     origins=[]
     signatures={}
@@ -119,12 +139,14 @@ def scan(cache, dates=False, videos=False, similar=False, prior_rows=None):
     result = {}
     reused=0
     indexed={}
-    for name, (size, stamp, digest, modified, _) in photos:
+    for name, (size, stamp, digest, modified, _), kind in photos:
         b.notify('checkpoint')
         entry = (name, size, digest, modified)
-        kind=insights.category(name)
         kinds.append(kind)
-        origins.append(insights.origin(name.rpartition('/')[0]))
+        folder=name.rpartition('/')[0]
+        if folder not in by_folder:
+            by_folder[folder]=insights.origin(folder)
+        origins.append(by_folder[folder])
         if similar and kind=='照片':
             try:
                 path=photo_path(entry)
@@ -139,18 +161,16 @@ def scan(cache, dates=False, videos=False, similar=False, prior_rows=None):
         if not isinstance(taken,str):
             saved.pop(digest,None)
             taken=''
-        if dates and kind=='照片' and digest not in camera:
+        if dates and kind=='照片' and (digest not in camera or digest not in saved):
             try:
                 with metadata(photo_path(entry)) as (info,_,_,_):
-                    camera[digest]=' '.join(str(info.get(k,''))[:120] for k in (272,42036)).strip()
+                    if digest not in camera:
+                        camera[digest]=' '.join(str(info.get(k,''))[:120] for k in (272,42036)).strip()
+                    if digest not in saved:
+                        taken=capture_time(info)
+                        saved[digest]=taken
             except Exception:
                 pass
-        if dates and kind=='照片' and digest not in saved:
-            try:
-                taken = capture(photo_path(entry))
-                saved[digest] = taken
-            except Exception:
-                taken = ''
         if digest in saved:
             result[digest] = taken
         # Cache only presentation rows. Always rebuild trusted entries from the live manifest.
@@ -183,11 +203,15 @@ def scan(cache, dates=False, videos=False, similar=False, prior_rows=None):
         tmp=fingerprints.with_suffix('.tmp')
         tmp.write_text(json.dumps({entries[i][2]:v for i,v in signatures.items()}),encoding='utf8')
         os.replace(tmp,fingerprints)
-    return dict(id=secrets.token_hex(12), items=items, entries=entries, decoder=bool(Image),
+    base=dict(items=items, entries=entries, decoder=bool(Image),
                 _device=state['device'], _revision=state['revision'],
                 _indexed=indexed,reused=reused,
                 _pairs=pairs, pairs={i:pairs[e[0]][:50] for i,e in enumerate(entries) if e[0] in pairs},
                 cameras=[camera.get(e[2],'') for e in entries], kinds=kinds,origins=origins,groups=groups,analyzed=similar,skipped=skipped)
+    if view is not None and not similar and not dates:
+        view.gallery=base
+        view.gallery_key=key
+    return dict(base,id=secrets.token_hex(12))
 
 
 def render(path, large, small=False):

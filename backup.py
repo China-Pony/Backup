@@ -42,7 +42,7 @@ ROOT_MEDIA = '.'
 
 
 def features():
-    return CAPS.get(SERIAL,dict.fromkeys(compat.FEATURES,True))
+    return CAPS.get(SERIAL,dict.fromkeys(compat.FEATURES,True) | {'prune':False})
 
 
 def covers(root,name):
@@ -175,6 +175,10 @@ def inventory(roots=None, all_files=False):
     start = time.monotonic()
     if not caps['scan']:
         cmd=cmd.split('toybox find')[0]+compat.fallback_find('"$@"')
+    elif caps.get('prune'):
+        # Already excluded by included() for every policy. Avoid asking Android
+        # to stat, format and transmit thousands of system-generated thumbnails.
+        cmd=cmd.replace('toybox find "$@" -type d','toybox find "$@" -name .thumbnails -prune -o -type d')
     data = binary_result(cmd, b'') if directories else b''
     check(not directories or data.endswith(b'\0'),'未收到完整目录清单，已停止。')
     if ROOT_MEDIA in roots:
@@ -216,7 +220,8 @@ def inventory(roots=None, all_files=False):
             rows.append([name, int(size), stamp])
     check(rows or rows.directories, '未找到可读的媒体目录。')
     rows.sort()
-    check(len({r[0] for r in rows}) == len(rows), '手机清单有重复路径，已停止。')
+    # Adjacent paths after sorting avoid a second full-size hash set.
+    check(all(rows[i-1][0]!=rows[i][0] for i in range(1,len(rows))), '手机清单有重复路径，已停止。')
     for root in roots:
         selected = [r for r in rows if covers(root,r[0])]
         print(root, len(selected), '个', round(total(selected)/GB, 3), 'GB')

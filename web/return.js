@@ -75,7 +75,8 @@ function returnPage(){
     <div class="rt-end">${illustration('disk')}<div><small>来源 · 电脑备份</small><strong title="${esc(s.destination)}">${esc(s.destination)}</strong></div></div>
     ${icon('arrow')}
     <div class="rt-end">${illustration('phone')}<div><small>目标 · 手机原目录</small><strong>${esc(model)}</strong></div></div>
-    ${button('rtScan',r||receipt?'重新检查':'检查手机','secondary','refresh',rtReady()?'':'disabled')}</div></section>`
+    ${button('rtScan',r||receipt?'重新检查':'检查手机','secondary','refresh',rtReady()?'':'disabled')}</div>
+    <label class="pick"><input id="autoRestoreCheck" type="checkbox" ${s.autoRestoreCheck!==false?'checked':''} ${s.busy?'disabled':''}>进入本页时自动检查原手机</label></section>`
   if(s.busy)return head
   if(receipt&&receipt.id===rtHidden)return head+`<section class="panel between">
     <div><h2>上次恢复</h2><p>已核验 ${num(receipt.completed.length)} / ${num(receipt.count)} 项。重新检查可更新手机清单。</p></div>
@@ -89,7 +90,7 @@ function returnPage(){
   const f=rtFilter
   return head+`<section class="panel rt-library">
     <div class="headline"><h2>检查结果</h2><small>${esc(r.checked)} · 对比 ${num(r.total)} 项 · 同路径同大小 ${num(r.existing)} 项已跳过</small></div>
-    <p class="sub">原路径缺失可能来自删除、移动或权限变化。仅对大小匹配的移动候选核对内容。建议先看手机相册的「最近删除」。</p>
+    <p class="sub">返回时保留上次结果。手机内容变动后请点「重新检查」。原路径缺失可能来自删除、移动或权限变化。仅对大小匹配的移动候选核对内容。建议先看手机相册的「最近删除」。</p>
     ${r.failed.length?`<p class="alert warning">未能完整读取 ${esc(r.failed.map(sourceName).join('、'))}。这些位置不参与恢复，其他位置的重复检测也可能不完整。</p>`:''}
     ${r.rechecked?`<p class="alert">另有 ${num(r.rechecked)} 项在上次中断后已核对手机 SHA-256，内容一致，无需重复恢复。</p>`:''}
     ${r.unfinished.length?`<div class="alert warning"><span class="grow">上次选中的 ${r.unfinished.length} 个文件仍在原路径缺失。</span>${button('rtResume','勾选未完成项','secondary')}</div>`:''}

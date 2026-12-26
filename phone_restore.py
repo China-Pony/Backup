@@ -28,29 +28,32 @@ READY = ('missing','elsewhere','trash')
 EXTRA = {'xmp','aae','thm','lrv','srt'}
 
 
-def supported(name):
+def supported(name,checked=None):
     """Only ordinary, visible media files in primary shared storage."""
-    fs.validate(name)
+    fs.validate(name,checked)
     parts=name.casefold().split('/')
     return (mobile_index.visible(name) and
             (parts[0]!='android' or len(parts)>2 and parts[1]=='media') and
             not any(p in ('lost.dir','trash','recyclebin') for p in parts[:-1]) and
-            Path(name).suffix.lower()[1:] in b.MEDIA|EXTRA)
+            bool(parts[-1].rpartition('.')[0]) and parts[-1].rpartition('.')[2] in b.MEDIA|EXTRA)
 
 
-def clean_state():
+def clean_state(view=None):
     b.check(not fs.safe(fs.JOURNAL).exists() and not fs.safe(migration.MARK).exists()
             and not any(b.ROOT.glob('.resume-*/progress.json')),
             '请先完成电脑备份的中断恢复或续传。')
-    state=fs.load()
+    # Only the read-only discovery phase passes an index whose bytes have
+    # just been checked. Preflight and publication always use a fresh load.
+    state=view.state if view is not None else fs.load()
     b.check(state.get('device'),'请打开已有文件夹备份的根目录。旧 TAR 可在查找与恢复中另存。')
     return state
 
 
 def sources(state):
     rows={}
+    checked=set()
     for name,(size,stamp,digest,modified,_) in state['files'].items():
-        if supported(name):
+        if supported(name,checked):
             rows[name]=dict(name=name,size=size,stamp=str(stamp),sha=digest,tag='',modified=modified)
     # Only the latest tracked mirror removal is an eligible historical original.
     # Do not revive overwritten, uncommitted, repaired or unindexed versions.
@@ -88,8 +91,8 @@ def timestamp(value):
     return None
 
 
-def inventory():
-    """List top-level directories first so a completely removed album is detectable."""
+def inventory(sources=None):
+    """Check original roots first. Only missing candidates require a move search."""
     tops=b.folders()
     allowed=[x for x in tops if x.casefold()!='android' and mobile_index.visible(x)]
     failed=[]
@@ -120,10 +123,24 @@ def inventory():
         items.directories.update(batch.directories)
         # A vanished or unreadable root in an otherwise valid batch is ambiguous.
         failed.extend(r for r in group if r!='.' and r not in batch.directories)
-    collect(['.'])
-    for i in range(0,len(allowed),48):
-        collect(allowed[i:i+48])
+    # Keep the top-level listing even when a whole original album disappeared.
+    # Include case-only aliases so a moved directory cannot look empty.
+    needed={n.partition('/')[0].casefold() for n in sources or () if '/' in n}
+    first=[r for r in allowed if sources is None or r.partition('/')[0].casefold() in needed]
+    deferred=[r for r in allowed if r not in first]
+    items.covered=set()
+    items.tops=set(tops)
+    def collect_all(roots):
+        for i in range(0,len(roots),48):
+            group=roots[i:i+48]
+            collect(group)
+            items.covered.update(r for r in group if r not in failed)
+    collect_all(['.'])
+    collect_all(first)
     b.check(tops or items,'内部存储未就绪或为空，请解锁原手机并核对共享存储。')
+    if deferred:
+        # This closure is consumed once, before any result is exposed to the UI.
+        items.remaining=lambda:collect_all(deferred)
     return items,failed
 
 
@@ -155,17 +172,17 @@ def match_moves(candidates,items):
     return found,unknown
 
 
-def scan(device,volume,settings):
+def scan(device,volume,settings,*,observe=None,view=None):
     b.notify('phase',label='只读检查当前备份与镜像移除记录')
     destinations.check(b.ROOT,volume)
-    state=clean_state()
+    state=clean_state(view)
     b.check(device==state['device'],'请连接此备份所属的原手机，不支持写入其他手机。')
     report=dict(id=secrets.token_hex(12),device=device,volume=volume,revision=state['revision'],root=str(b.ROOT))
     previous=pending_keys(settings,report)
     rows=sources(state)
     b.check(rows,'当前库没有可识别的媒体原件。')
     b.notify('phase',label='读取手机共享目录，核对原始路径')
-    items,failed=inventory()
+    items,failed=inventory(rows)
     present={name.casefold():(name,size) for name,size,_ in items}
     dirs={d.casefold() for d in items.directories}
     ambiguous=defaultdict(int)
@@ -218,7 +235,13 @@ def scan(device,volume,settings):
         kind=insights.category(name)
         row.update(status=status,reason=reason,kind=kind if kind!='其他' else '配套文件')
         result.append(row)
-    found,unknown=match_moves(candidates,items)
+    remaining=getattr(items,'remaining',None)
+    if remaining:
+        del items.remaining
+        if candidates:
+            b.notify('phase',label='发现原路径缺失，查找其他目录与回收区')
+            remaining()
+    found,unknown=match_moves(candidates,items) if candidates else ({},set())
     for r in candidates:
         same=found.get(r['sha'])
         if same:
@@ -240,7 +263,11 @@ def scan(device,volume,settings):
                            kind=r['kind'],historical=bool(r['tag']),status=r['status'],reason=r['reason'],
                            related=[index[x] for x in pairs.get(n,()) if x!=n]))
     destinations.check(b.ROOT,volume)
-    b.check(b.connect()==device and clean_state()['revision']==state['revision'],'扫描期间设备或索引已变化，请重新检查。')
+    b.check(b.connect()==device and clean_state(view)['revision']==state['revision'],'扫描期间设备或索引已变化，请重新检查。')
+    if view is not None:
+        view.check_current()
+    if observe and not failed and hasattr(items,'covered'):
+        observe(items)
     unfinished=[i for i,r in enumerate(result) if previous and r['status']=='missing' and item_key(r) in previous]
     return dict(report,rows=result,public=dict(items=public,existing=existing,failed=failed,
                 unfinished=unfinished,rechecked=rechecked,checked=time.strftime('%Y-%m-%d %H:%M:%S'),total=len(rows)))

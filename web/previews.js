@@ -16,7 +16,22 @@ function mountGrid(tile,anchor=0){
     virtualCount=(Math.ceil(pane.clientHeight/rowHeight)+3)*columns
     grid.style.paddingTop=(first*rowHeight)+'px'
     grid.style.height=(Math.ceil(photoRows.length/columns)*rowHeight)+'px'
-    grid.innerHTML=photoRows.slice(photoStart,photoStart+virtualCount).map(tile).join('')
+    // Keep overlapping nodes, decoded images, video canvases and focus in place.
+    const end=Math.min(photoRows.length,photoStart+virtualCount)
+    for(const child of [...grid.children]){
+      const index=+child.querySelector('[data-act=photo]').dataset.i
+      if(index<photoStart||index>=end)child.remove()
+    }
+    let current=grid.firstElementChild
+    for(let pos=photoStart;pos<end;pos++){
+      if(current&&+current.querySelector('[data-act=photo]').dataset.i===pos){
+        current=current.nextElementSibling
+        continue
+      }
+      const html=tile(photoRows[pos],pos-photoStart)
+      if(current)current.insertAdjacentHTML('beforebegin',html)
+      else grid.insertAdjacentHTML('beforeend',html)
+    }
     selectionBar()
     loadTiles()
   }
@@ -39,9 +54,43 @@ function mountGrid(tile,anchor=0){
   resize()
 }
 const nearby=new Map()
+// Session-only JPEG thumbnails. Keep a bounded working set, separate from the
+// optional persistent cache. Full-resolution reads always go through the server.
+const thumbMemory=new Map()
+let thumbBytes=0
+function clearThumbnailMemory(){
+  thumbMemory.clear()
+  thumbBytes=0
+}
+function thumbnail(id,index,small){
+  const key=id+'-'+index+'-'+Number(!!small)
+  let item=thumbMemory.get(key)
+  if(item){
+    thumbMemory.delete(key)
+    thumbMemory.set(key,item)
+    return item.request
+  }
+  item={bytes:0,request:call('photo',{id,index,large:false,small})}
+  thumbMemory.set(key,item)
+  const trim=()=>{
+    while(thumbBytes>16*1024*1024||thumbMemory.size>160){
+      const oldest=thumbMemory.keys().next().value
+      thumbBytes-=thumbMemory.get(oldest).bytes
+      thumbMemory.delete(oldest)
+    }
+  }
+  trim()
+  item.request.then(r=>{
+    if(thumbMemory.get(key)!==item)return
+    item.bytes=(r.data?.length||0)*2
+    thumbBytes+=item.bytes
+    trim()
+  },()=>{if(thumbMemory.get(key)===item)thumbMemory.delete(key)})
+  return item.request
+}
 function previewData(index,large,small){
   const id=album.id,key=id+'-'+index
-  if(!large)return call('photo',{id,index,large,small})
+  if(!large)return thumbnail(id,index,small)
   if(!nearby.has(key)){
     const request=call('photo',{id,index,large})
     nearby.set(key,request)
@@ -151,9 +200,12 @@ async function previewHandle(act,i){
     return
   }
   if(act==='cacheClear')return showDialog('清空预览缓存',`<p>清除所有已缓存的照片预览和视频封面，离线浏览将暂不可用。原件及标记保留。</p>${button('doClear','清空缓存','danger')}`,'#cachePath')
-  if(act==='doClear'){nearby.clear();await cache('clear');dialogTrail=[]}
+  if(act==='doClear'){clearThumbnailMemory();filmCache.clear();nearby.clear();await cache('clear');dialogTrail=[]}
   if(act==='cacheSave'){
     await cache('save',{folder:$('#cachePath').value.trim(),enabled:$('#cacheOn').checked,encrypted:$('#cachePrivate').checked,limit:+$('#cacheLimit').value})
+    clearThumbnailMemory()
+    filmCache.clear()
+    nearby.clear()
     close()
     return toast('预览设置已保存')
   }

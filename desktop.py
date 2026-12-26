@@ -16,6 +16,7 @@ from adb_stream import Disconnected
 import destinations
 import health
 import insights
+import library_view
 import gallery
 import studio
 import previews
@@ -104,7 +105,7 @@ def volume_notice(path, anchor):
     return ''
 
 
-def local_catalog(root):
+def local_catalog(root, view=None):
     """Only read manifests, including when previewing a different drive."""
     b.check(not files.safe(migration.MARK,root).exists(),'此位置迁移未完成，请从原位置重新比较并继续。')
     live = files.safe(files.LIVE, root)
@@ -113,10 +114,10 @@ def local_catalog(root):
     for path in (live, recycle):
         b.check(not path.exists() or path.is_dir(), '备份目录与文件重名：' + path.name)
     try:
-        state = files.load(root)
+        state = view.state if view is not None else files.load(root)
         if live.exists() and not state['device'] and not journal:
             b.check(not any(live.iterdir()), '已有「当前备份」但缺少索引，请先找回 .folder-index.json。')
-        records = b.catalog(root) + files.records(root, state)
+        records = b.catalog(root) + (view.records() if view is not None else files.records(root,state))
         number = state['seq'] + 1
         pending = any(p.is_file() and (p.parent/'progress.json').is_file()
                       for p in root.glob(f'.resume-*/pack-{number:06}.tar'))
@@ -202,6 +203,8 @@ class Controller:
         self.reports = {}
         self.return_scan=self.return_plan=self.return_result=None
         self.gallery_rows={}
+        self.library_view=None
+        self.stats_rows=None
         self.vision=vision.config(pref.get('vision',{}))
         self.cache=previews.Cache(self.settings,pref)
         self.album_db = self.settings.with_name('albums.sqlite3')
@@ -223,7 +226,7 @@ class Controller:
         self.device_info={}
         self.state = dict(**self.location_fields(), sources=b.ROOTS.split(), connection='checking',
                           wireless=bool(b.WIRELESS),version=product.VERSION,language=pref.get('language','zh'),
-                          updates=pref.get('updates') is True,
+                          updates=pref.get('updates') is True,autoRestoreCheck=pref.get('autoRestoreCheck',True) is True,
                           tray=pref.get('tray') is True,trayStatus='',standalone=pref.get('standalone',True),
                           theme=pref.get('theme','system'),welcome=pref.get('welcome',not self.settings.exists()),
                           rules=policies.rules(pref.get('rules',{})),patrol=pref.get('patrol',0),
@@ -251,7 +254,7 @@ class Controller:
         prefs.update(destinationVolume=self.volume, autoDevice=self.auto_device,activity=self.activity)
         prefs.update({k:self.state[k] for k in ('interval','batteryMin','chargingOnly','remind','alerts','limit')})
         prefs.update(profiles=self.profiles,rules=self.state['rules'],patrol=self.state['patrol'])
-        prefs.update({key:self.state[key] for key in ('theme','welcome','standalone','tray','language','updates')})
+        prefs.update({key:self.state[key] for key in ('theme','welcome','standalone','tray','language','updates','autoRestoreCheck')})
         prefs.update(previews=self.cache.config,vision=self.vision)
         prefs.update(changes)
         # Settings edits apply only to the active, explicitly linked library.
@@ -272,6 +275,13 @@ class Controller:
         tmp.replace(self.settings)
         self.profiles=prefs['profiles']
 
+    def view_index(self, root, volume):
+        view=library_view.LibraryView.read(root,volume,self.library_view)
+        # A directory picker preview must not evict the active library.
+        if root==b.ROOT:
+            self.library_view=view
+        return view
+
     def browse_destination(self, value):
         root = destinations.backup_root(destinations.parse(value), files.LIVE, files.BIN)
         identity = destinations.volume(root)
@@ -281,7 +291,7 @@ class Controller:
                     notice=volume_notice(self.settings.with_name('volume-warning.json'), root.anchor),
                     children=destinations.children(root, {files.LIVE, files.BIN}), error='')
         try:
-            _, fields = local_catalog(root)
+            _, fields = local_catalog(root,self.view_index(root,identity))
             info.update(count=sum(p['count'] for p in fields['packs']), batches=len(fields['packs']),
                         indexed=fields['indexed'], legacy=fields['legacy'],
                         pending=fields['resumeHint'], interrupted=fields['interrupted'])
@@ -294,7 +304,8 @@ class Controller:
         b.check(isinstance(data.get('volume'), str), '请先检查目标磁盘。')
         identity = destinations.check(root, data['volume'])
         shutil.disk_usage(root.anchor)
-        records, fields = local_catalog(root)
+        view=self.view_index(root,identity)
+        records, fields = local_catalog(root,view)
         if fields['interrupted']:
             b.check(options is None,'请先手动选择保存位置并完成中断恢复。')
             # Only a confirmed selection may recover a journal. Keep the former
@@ -303,7 +314,8 @@ class Controller:
             try:
                 b.ROOT = root
                 files.recover_interrupted()
-                records, fields = local_catalog(root)
+                view=self.view_index(root,identity)
+                records, fields = local_catalog(root,view)
             finally:
                 b.ROOT = previous
         destinations.check(root, identity)
@@ -328,6 +340,9 @@ class Controller:
         self.update(returnResult=None)
         self.album_transfer=self.mesh_plan=self.coverage=self.replica_report=self.replica_plan=None
         b.ROOT, self.volume = root, identity
+        self.library_view=view
+        self.gallery_rows={}
+        self.stats_rows=None
         self.records = records
         self.preview = self.profile = self.timer = self.restored = None
         self.reload_catalog = False
@@ -380,6 +395,9 @@ class Controller:
                            automatic=p.get('automatic',False),connected=k==self.connected and self.state['connection']=='online')
                       for k,p in self.profiles.items()]
             return dict(self.state, profiles=profiles,busy=self.busy, job=job, armed=self.armed,
+                        albumDeferred=bool(self.state['album'] and self.reports.get('album',{}).get('deferred')),
+                        hasMobileIndex=bool(self.state['album'] and self.reports.get('album',{}).get('mobile')
+                                            and not self.reports['album'].get('_newerInventory')),
                         countdown=remaining if self.power.pending else None, logError=self.history.error)
 
     def factors(self):
@@ -416,6 +434,9 @@ class Controller:
             issue = str(exc) if isinstance(exc, ValueError) else '无法读取备份盘，请检查连接或更改保存位置。'
             if not self.busy and not self.reload_catalog:
                 self.reload_catalog = True
+                self.library_view=None
+                self.gallery_rows={}
+                self.stats_rows=None
                 self.records = []
                 self.clear_return()
                 self.preview = self.restored = None
@@ -514,9 +535,10 @@ class Controller:
 
     def refresh_catalog(self):
         try:
-            destinations.check(b.ROOT, self.volume)
+            volume=destinations.check(b.ROOT, self.volume)
             files.recover_interrupted()
-            records, fields = local_catalog(b.ROOT)
+            records, fields = local_catalog(b.ROOT,self.view_index(b.ROOT,volume))
+            destinations.check(b.ROOT,volume)
             with self.lock:
                 self.records = records
                 self.reload_catalog = False
@@ -527,6 +549,13 @@ class Controller:
                 self.update(packs=[], resumeHint=False, legacy=False, problem=str(exc))
             raise
 
+    def invalidate_phone_views(self):
+        # Explicit pause, unplug and switching devices end the live scan session.
+        # Stored offline album snapshots remain available with their timestamps.
+        self.stats_rows=None
+        self.clear_return()
+        self.invalidate_insights()
+
     def phone(self, required=True):
         self.last_ping = time.monotonic()
         if self.state['paused']:
@@ -534,7 +563,7 @@ class Controller:
             return
         if not b.adb_path():
             if self.connected:
-                self.invalidate_insights()
+                self.invalidate_phone_views()
                 self.connected=None
             self.update(connection='missing', phone={}, omissions=None, connectionInfo='请先准备 Google 平台工具。')
             b.check(not required, '还没有找到 ADB，请先查看连接指南。')
@@ -544,14 +573,14 @@ class Controller:
         except (ValueError, OSError, subprocess.SubprocessError) as exc:
             state, tip = connection_error(str(exc))
             if self.connected:
-                self.invalidate_insights()
+                self.invalidate_phone_views()
                 self.connected=None
             self.update(connection=state, phone={}, omissions=None, connectionInfo=tip)
             if required:
                 raise ValueError(tip) from exc
             return
         if device != self.connected:
-            self.invalidate_insights()
+            self.invalidate_phone_views()
             self.reports.pop('omissions',None)
             self.update(omissions=None)
         if device!=self.connected or b.SERIAL not in b.CAPS or not self.device_info:
@@ -700,7 +729,7 @@ class Controller:
             if kind in ('returnScan','returnWrite'):
                 self.return_result=None
                 self.update(returnResult=None)
-            if kind in ('returnScan','backup','auto','repair','migrate','relayRetry','purge','applyRescue','refresh','replica'):
+            if kind in ('returnScan','backup','auto','repair','migrate','relayRetry','purge','applyRescue','refresh','replica','scan'):
                 self.clear_return()
             if kind in ('backup','auto','applyRescue','repair','migrate','relayRetry') or kind=='replica' and params.get('mode') in ('preview','mesh','inspect'):
                 self.mesh_plan=self.coverage=self.replica_report=self.replica_plan=None
@@ -752,9 +781,12 @@ class Controller:
                     kind in ('album','mobile') and (self.state['preview'] or {}).get('mobile')):
                 self.preview = None
                 self.update(preview=None)
+            if kind in ('refresh','repair','migrate','applyRescue','returnWrite'):
+                self.stats_rows=None
             if kind in ('backup','auto','purge','repair','migrate','scan','refresh','space','stats'):
                 self.invalidate_insights()
-            if kind in ('backup','auto','repair','migrate','refresh','album','mobile'):
+            expanding=kind=='album' and params.get('expand')
+            if kind in ('backup','auto','repair','migrate','refresh','album','mobile') and not expanding:
                 self.reports.pop('album',None)
                 self.album_plan=None
                 self.update(album=None)
@@ -893,15 +925,84 @@ class Controller:
             return f'{root.drive} 无法确认 SMART 状态。'
         return ''
 
+    def finish_gallery(self,report,volume,view,defer=False):
+        destinations.check(b.ROOT,volume)
+        report.update(deferred=defer,_viewKey=view.key)
+        try:
+            albums.initialize(self.album_db,report,volume,defer=defer)
+            if not defer:
+                studio.initialize(self.album_db,report,library=view)
+        except ValueError as exc:
+            report['collectionError']=str(exc)
+        view.check_current()
+        report['collectionVersion']=albums.token()
+        report['canCollect']=bool(report['_device'] and not defer)
+        with self.lock:
+            self.update(collectionVersion=report['collectionVersion'])
+            self.save_report('album',report)
+        return f"相册已更新，共 {len(report['items'])} 项媒体。"
+
+    def remember_inventory(self,device,volume,rows):
+        # A recent list can populate labelled views. Never use it for backup.
+        self.stats_rows=(str(b.ROOT),volume,device,mobile.policy(self.state),time.time(),rows)
+        if self.reports.get('album',{}).get('mobile'):
+            self.reports['album']['_newerInventory']=True
+
+    def recent_inventory(self,device,volume):
+        sample=self.stats_rows
+        if (device and sample and sample[:4]==(str(b.ROOT),volume,device,mobile.policy(self.state))
+                and 0<=time.time()-sample[4]<1800):
+            return sample[4:]
+        return None
+
+    def observe_restore(self,device,volume,items):
+        # The restore pass covers public top-level folders. A partial listing is
+        # never a replacement for a larger or differently filtered selection.
+        roots=b.normalize_roots(self.state['roots'])
+        for r in roots:
+            if r==b.ROOT_MEDIA:
+                if r not in items.covered:
+                    return
+                continue
+            top=r.partition('/')[0]
+            if top not in items.tops:
+                if top.casefold() in {p.casefold() for p in items.tops}:
+                    return
+                continue
+            if not any(r==p or r.startswith(p+'/') for p in items.covered if p!='.'):
+                return
+        prefixes=tuple(r+'/' for r in roots if r!='.')
+        loose='.' in roots
+        rows=b.Inventory((r for r in items if (r[0].startswith(prefixes) or loose and b.covers('.',r[0]))
+                          and b.included(r[0],self.state['allFiles'])),
+                         (n for n in items.directories if n in roots or n.startswith(prefixes)))
+        self.remember_inventory(device,volume,policies.filtered(rows,self.state['rules']))
+
     def insights_job(self,kind,params):
         root=b.ROOT
         volume=destinations.check(root,self.volume)
-        device=self.phone(required=kind=='space')
-        rows=None
+        quick=kind=='stats' and params.get('reuse') is True
+        if quick:
+            device=self.connected if self.state['connection']=='online' else None
+        else:
+            device=self.phone(required=kind=='space')
+        view=self.view_index(root,volume) if kind=='stats' else None
         if device:
+            insights.inspect_root(root,device,state=view.state if view else None)
+        rows=sampled=None
+        if quick:
+            recent=self.recent_inventory(device,volume)
+            if recent:
+                sampled,rows=recent
+            else:
+                saved=library_view.load_stats(self.settings,view,device,self.state)
+                if saved:
+                    view.check_current()
+                    self.save_report('stats',saved)
+                    return '已显示上次统计，可随时刷新。'
+        if device and not quick:
             self.progress('phase',label='读取所选手机目录')
             rows=self.inventory()
-            insights.inspect_root(root,device)
         if kind=='space':
             self.progress('phase',label='核对备份盘身份和健康状态')
             locations=[(root,volume,self.disk_warning(root,volume))]
@@ -912,11 +1013,19 @@ class Controller:
             result=insights.space(rows,device,locations,params.get('days',365))
             b.check(b.connect()==device and rows==self.inventory(),
                     '手机或文件清单已变化，请重新检查。')
-        self.progress('phase',label='统计备份与回收区占用')
-        report=insights.stats(rows)
+        self.progress('phase',label='读取备份索引' if quick else '统计备份与回收区占用')
+        report=insights.stats(rows,state=view.state if view else None,index_only=quick)
         destinations.check(root,volume)
         if kind=='space':
             self.save_report('space',result)
+        else:
+            view.check_current()
+            if sampled is not None:
+                report.update(fromScan=time.strftime('%Y-%m-%d %H:%M:%S',time.localtime(sampled)))
+            elif not quick and device:
+                self.remember_inventory(device,volume,rows)
+            if not quick:
+                library_view.save_stats(self.settings,view,device,self.state,report)
         self.save_report('stats',report)
         return '只读检查完成，手机原件未改动。' if kind=='space' else '统计已更新。'
 
@@ -929,7 +1038,10 @@ class Controller:
             volume=destinations.check(b.ROOT,self.volume)
             with resume.exclusive(b.ROOT):
                 if kind=='returnScan':
-                    report=handback.scan(device,volume,self.settings)
+                    self.stats_rows=None
+                    report=handback.scan(device,volume,self.settings,view=self.view_index(b.ROOT,volume),
+                                         observe=lambda items:self.observe_restore(device,volume,items))
+                    self.invalidate_insights()
                     with self.lock:
                         self.return_scan=report
                         self.update(returnScan=report['id'])
@@ -955,7 +1067,8 @@ class Controller:
         if kind in ('aiRun','aiDownload'):
             b.check(self.vision['enabled'],'请先启用本地分析。')
             report=self.reports.get('album')
-            b.check(report and report['id']==params.get('id') and report.get('_device'),'请刷新图库。')
+            b.check(report and report['id']==params.get('id') and report.get('_device')
+                    and not report.get('deferred'),'请刷新图库。')
             if kind=='aiDownload':
                 return vision_models.install(self.settings.parent/'models',params.get('model'))
             destinations.check(b.ROOT,report['_volume'])
@@ -999,9 +1112,17 @@ class Controller:
         if kind in ('album','mobile'):
             volume=destinations.check(b.ROOT,self.volume)
             snapshot=None
+            view=self.view_index(b.ROOT,volume)
+            if kind=='album' and params.get('expand'):
+                # The mobile card view has no use for SQLite memberships. Add them
+                # only once, retaining selection, thumbnail keys and group order.
+                old=self.reports.get('album')
+                b.check(old and old.get('deferred') and params['expand']==old['id']
+                        and old['_viewKey']==view.key,'相册已变化，请刷新。')
+                return self.finish_gallery(dict(old),volume,view)
             if kind=='mobile':
                 path=mobile.cache(self.settings,volume)
-                owner=files.load()['device']
+                owner=view.state['device']
                 if params.get('online') is True:
                     device=self.phone()
                     b.check(not owner or owner==device,'备份库属于另一部手机，请先切换保存位置。')
@@ -1009,26 +1130,32 @@ class Controller:
                     rows=self.inventory()
                     destinations.check(b.ROOT,volume)
                     snapshot=mobile.capture(path,device,self.state,rows)
+                    self.remember_inventory(device,volume,rows)
+                    self.invalidate_insights()
                     self.update(mobileWarning='')
                 else:
                     snapshot=mobile.read(path,owner or self.connected,self.state)
+                    recent=self.recent_inventory(self.connected,volume)
+                    if (recent and owner in (None,self.connected) and self.state['connection']=='online'
+                            and (snapshot or not path.exists())):
+                        stamp,rows=recent
+                        sample_date=time.strftime('%Y-%m-%d %H:%M:%S',time.localtime(stamp))
+                        if not snapshot or snapshot.get('date','')<=sample_date:
+                            projection=mobile.from_inventory(rows,self.connected,stamp,snapshot)
+                            # A second read in the same clock second can add or remove photos.
+                            if not snapshot or snapshot.get('date','')<sample_date or (
+                                    projection['items']!=snapshot['items'] or projection['dirs']!=snapshot['dirs']):
+                                snapshot=projection
             report=gallery.scan(self.settings.with_name('photo-dates.json'),params.get('dates') is True,
-                                kind=='mobile' or params.get('videos') is True,params.get('similar') is True,self.gallery_rows)
+                                kind=='mobile' or params.get('videos') is True,params.get('similar') is True,
+                                self.gallery_rows,view=view)
             self.gallery_rows=report.pop('_indexed')
             if kind=='mobile':
-                mobile.build(report,snapshot,self.state)
-            destinations.check(b.ROOT,volume)
-            try:
-                albums.initialize(self.album_db,report,volume)
-                studio.initialize(self.album_db,report)
-            except ValueError as exc:
-                report['collectionError']=str(exc)
-            destinations.check(b.ROOT,volume)
-            report['collectionVersion']=albums.token()
-            report['canCollect']=bool(report['_device'])
-            self.update(collectionVersion=report['collectionVersion'])
-            self.save_report('album',report)
-            return f"相册已更新，共 {len(report['items'])} 项媒体。"
+                mobile.build(report,snapshot,self.state,disk=view.state,
+                             index_only=params.get('browse') is True and params.get('online') is not True)
+            defer=(kind=='mobile' and params.get('browse') is True and
+                   not any(params.get(k) for k in ('online','dates','similar','withCollections')))
+            return self.finish_gallery(report,volume,view,defer)
         if kind in ('stats','space'):
             return self.insights_job(kind,params)
         if kind in ('compare','migrate','versions','recoverVersions','purge'):
@@ -1147,7 +1274,7 @@ class Controller:
             path=mobile.cache(self.settings,volume)
             if path.is_file():
                 try:
-                    mobile.capture(path,device,self.state,rows,roots if scope else None)
+                    mobile.capture(path,device,self.state,rows,roots if scope else None,refresh_labels=False)
                 except OSError:
                     # A failure writing the optional view must not invalidate the backup.
                     self.update(mobileWarning='相册索引保存失败，请在手机相册页刷新。')
@@ -1175,6 +1302,8 @@ class Controller:
                 volume = destinations.check(b.ROOT,self.volume)
             except OSError:
                 volume = None
+            if not scope and volume:
+                self.remember_inventory(device,volume,rows)
             with self.lock:
                 self.preview = (device, rows, volume, plan)
                 self.update(preview=dict(id=secrets.token_hex(12), longPaths=long_paths, count=len(delta), size=b.total(delta),
@@ -1471,6 +1600,7 @@ class Controller:
                     if data['action']=='cover':
                         return dict(data=self.cache.get(k),enabled=self.cache.config['enabled'])
                     return self.cache.cover(k,data.get('image',''))
+                b.check(not report.get('deferred'),'请先打开图库并加载相册。')
                 if data.get('action')=='preview':
                     self.album_plan=albums.plan(self.album_db,report,data)
                     return {k:v for k,v in self.album_plan.items() if not k.startswith('_')}
@@ -1510,7 +1640,7 @@ class Controller:
                 if data['action']!='pair':
                     self.connected=self.preview=None
                     self.update(wireless=bool(b.WIRELESS),preview=None,paused=False,phone={})
-                    self.invalidate_insights()
+                    self.invalidate_phone_views()
                     self.phone(required=False)
                 return self.snapshot()
         if op=='diagnostics':
@@ -1543,7 +1673,7 @@ class Controller:
         if op=='appearance':
             with self.lock:
                 self.check_location(data)
-                options={k:data[k] for k in ('theme','welcome','standalone','tray','language','updates') if k in data}
+                options={k:data[k] for k in ('theme','welcome','standalone','tray','language','updates','autoRestoreCheck') if k in data}
                 b.check(all((v in ('system','light','dark') if k=='theme' else v in ('en','zh') if k=='language' else type(v)==bool)
                             for k,v in options.items()),'无效的桌面设置。')
                 self.write_settings(**options)
@@ -1664,7 +1794,7 @@ class Controller:
                 if op == 'pause':
                     b.check(not self.busy, '请先停止当前任务。')
                     self.connected = self.preview = b.SERIAL = None
-                    self.invalidate_insights()
+                    self.invalidate_phone_views()
                     self.update(paused=True, connection='paused', phone={}, preview=None, omissions=None,
                                 connectionInfo='本助手已停止检测。系统 USB 授权不受影响。')
                 else:
