@@ -616,7 +616,11 @@ function preview() {
   const initial = !state.packs.some(row => row.native)
   const heading = partial ? '断点续传预览' : mirror ? '镜像备份预览' : initial ? '首次备份预览' : '增量备份预览'
   const startLabel = p.confirm ? '核对镜像变更' : partial ? '继续备份' : mirror ? '开始镜像备份' : initial ? '开始首次备份' : '开始增量备份'
-  return `<section class="panel preview${mirror?' mirror':''}" data-preview="${esc(p.id)}"><div class="headline"><h2>${heading}</h2><span class="pill">${p.actions ? '等待确认' : '已是最新'}</span></div>
+  return `<section class="panel preview${mirror?' mirror':''}" data-preview="${esc(p.id)}"><div class="headline"><h2>${heading}</h2><span class="pill">${p.actions ? '等待确认' : p.quick?'近期无新增':'已是最新'}</span></div>
+ ${p.quick?'<p class="alert">仅导入近期媒体库中的新增原件，可能遗漏隐藏、未收录及配套文件。请定期标准扫描。</p>':''}
+ ${p.deep?'<p class="sub">深度核验 · 按内容比对手机与电脑原件</p>':''}
+ ${p.scanNote?'<p class="sub">'+esc(p.scanNote)+'</p>':''}
+ ${p.localChanges?'<p class="alert">已有 '+num(p.localChanges)+' 项电脑文件属性变化或缺失，请检查变更明细。</p>':''}
  ${p.mobile?'<div class="alert"><div><b>仅同步所选相册 · '+(mirror?'镜像':'只增不删')+'</b><p>'+p.roots.map(r=>esc(sourceName(r))).join('、')+'</p><small>包含子目录及配套文件。其他目录和常规备份设置保持不变。</small></div></div>':''}
  <div class="metrics">${[
    [partial ? '预计还需传输' : 'USB 待传数据', size(p.usbBytes - (partial?.credit || 0))],
@@ -663,6 +667,9 @@ function home() {
   return resume + top + welcome + `<div class="overview"><section class="panel route">
     <div class="headline"><h2>备份设置</h2>${button('policyPanel','备份策略','link','sliders',disabled())}</div>
     ${modes()}
+    <div class="setting"><label class="grow" for="scanStrategy">扫描方式</label>
+    <select id="scanStrategy" ${disabled()}><option value="standard">标准扫描</option>${s.mode==='append'?'<option value="quick">快速增量 · 近期新增</option>':''}<option value="deep">深度核验</option></select></div>
+    <small>快速增量仅导入近期媒体库新路径，未覆盖全部文件。不可用时自动标准扫描。</small>
     <button class="setting" data-act="checks" ${disabled()}>${icon('shield')}<span class="grow">完整性校验</span><span class="sub">${checkLabel()}</span>${icon('more')}</button>
     <div class="setting automation">${icon('clock')}<div class="grow">
       ${button('autoSettings','自动备份与提醒','plain','more','title="设置自动备份与提醒" '+disabled())}
@@ -2131,9 +2138,11 @@ async function handle(act, i) {
       return action('stop')
     case 'freshScan':
       return start('scan', { fresh: true, ...(state.preview?.mobile?{mobile:state.preview.mobile}:{}) })
-    case 'scan':
+    case 'scan': {
+      const strategy=$('#scanStrategy')?.value||'standard'
       go('home')
-      return start('scan')
+      return start('scan',{strategy})
+    }
     case 'backup':
       if (state.preview.confirm) return changeList(true)
       results = null

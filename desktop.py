@@ -17,6 +17,7 @@ import destinations
 import health
 import insights
 import library_view
+import incremental
 import gallery
 import studio
 import previews
@@ -1253,6 +1254,11 @@ class Controller:
             self.progress('phase', label='正在扫描手机目录')
             scope=params.get('mobile') if kind=='scan' else None
             mode=self.state['mode']
+            strategy=params.get('strategy','standard')
+            b.check(strategy in ('standard','quick','deep'),'未知扫描方式')
+            started=time.time()
+            partial=False
+            reason=''
             if kind=='scan' and 'mobile' in params:
                 roots=mobile.selection(self.reports.get('album'),scope,device,self.state)
                 rows=policies.filtered(b.inventory(roots,self.state['allFiles']),self.state['rules'])
@@ -1261,6 +1267,15 @@ class Controller:
                 mode=scope.get('mode',mode)
                 b.check(mode in ('append','mirror'),'未知相册同步模式。')
                 scope=dict(id=scope['id'],paths=roots,mode=mode)
+            elif kind=='scan' and strategy=='quick':
+                b.check(mode=='append','镜像必须完整扫描。')
+                try:
+                    view=self.view_index(b.ROOT,destinations.check(b.ROOT,self.volume))
+                    rows,anchor=incremental.narrow(self.settings,view,device,self.state)
+                    partial=True
+                except incremental.ERRORS:
+                    reason='首次扫描、范围变化、同名更新或媒体库不可用，已改用标准扫描。'
+                    rows=self.inventory()
             else:
                 rows=self.inventory()
             if kind == 'test':
@@ -1272,7 +1287,7 @@ class Controller:
                     '手机与已有备份不匹配，请换回原手机。')
             volume=destinations.check(b.ROOT,self.volume)
             path=mobile.cache(self.settings,volume)
-            if path.is_file():
+            if not partial and path.is_file():
                 try:
                     mobile.capture(path,device,self.state,rows,roots if scope else None,refresh_labels=False)
                 except OSError:
@@ -1285,8 +1300,18 @@ class Controller:
                     self.update(album=None)
             fresh = params.get('fresh') is True
             self.progress('phase', label='比较手机和电脑目录')
+            watch=incremental.Watch(files.safe(files.LIVE)) if partial else None
             plan = files.Plan(rows, device, roots, self.state['allFiles'], mode, fresh,
-                              rules=self.state['rules'],verify_all=self.effective_check(mode)=='original' or not b.features()['scan'])
+                              rules=self.state['rules'],verify_all=strategy=='deep' or self.effective_check(mode)=='original' or not b.features()['scan'],
+                              partial_scan=partial)
+            plan.watch=watch
+            plan.previous_revision=plan.state['revision']
+            changed_local=incremental.track(plan)
+            if partial and (changed_local or any(r[0] in plan.state['files'] for r in plan.delta)):
+                return self.execute('scan',{'strategy':'standard','fallback':True})
+            plan.baseline=0 if scope else anchor if partial else started
+            if not plan.actions and not scope and not partial and plan.state['device']:
+                self.record_scan(plan,volume)
             delta, new = plan.delta, plan.new
             # Include both the transport staging tree and the final Explorer path.
             overhead=destinations.units(b.ROOT / '.resume-00000000' / 'files-00000000')+1
@@ -1302,11 +1327,12 @@ class Controller:
                 volume = destinations.check(b.ROOT,self.volume)
             except OSError:
                 volume = None
-            if not scope and volume:
+            if not scope and not partial and volume:
                 self.remember_inventory(device,volume,rows)
             with self.lock:
                 self.preview = (device, rows, volume, plan)
-                self.update(preview=dict(id=secrets.token_hex(12), longPaths=long_paths, count=len(delta), size=b.total(delta),
+                self.update(preview=dict(id=secrets.token_hex(12), quick=partial,deep=strategy=='deep',localChanges=changed_local,
+                                         scanNote=reason or ('本地文件有变化，已转标准扫描。' if params.get('fallback') else ''), longPaths=long_paths, count=len(delta), size=b.total(delta),
                                          usbBytes=b.total(plan.usb), usbCount=len(plan.usb),
                                          copies=len(plan.copies), renames=len(plan.renames),
                                          moveBytes=b.total(plan.rename_rows),localWork=plan.local_work,
@@ -1356,8 +1382,24 @@ class Controller:
         self.update(recovered=str(self.restored))
         return f'文件已恢复到 {self.restored}，原有文件未被覆盖。'
 
+    def record_scan(self,plan,volume):
+        try:
+            destinations.check(b.ROOT,volume)
+            path=incremental.scope(self.settings,volume,plan.device,self.state)
+            state=files.load()
+            if state['revision']==plan.state['revision'] and not plan.repair:
+                changed={r[0] for r in plan.delta}|set(plan.remove)|set(plan.renames.values())
+                incremental.record(path,state,plan.baseline,plan.previous_revision,changed)
+        except incremental.ERRORS:
+            self.update(mobileWarning='未更新快速索引，下次可用标准扫描。')
+
     def backup_with_reconnect(self, plan, volume):
         rows, device = plan.rows, plan.device
+        if plan.partial_scan:
+            if plan.watch.changed():
+                current,dirs=files.local_tree()
+                b.check(current==plan.local and not dirs.intersection(r[0] for r in plan.delta),'当前备份有变化，请重新扫描。')
+            plan.watch.close()
         approved = (plan.absent, plan.missing, plan.prune, plan.renames)
         for attempt in range(MAX_RETRIES + 1):
             self.progress('phase', label='检查空间与备份清单')
@@ -1370,7 +1412,9 @@ class Controller:
                         except Exception as exc:
                             self.relay_errors.append('请重新核对多盘差异：'+str(exc))
                     plan.replicate=forward
-                files.run(plan, self.effective_check(plan.mode))
+                files.run(plan, 'original' if plan.verify_all or plan.partial_scan else self.effective_check(plan.mode))
+                if getattr(plan,'baseline',0):
+                    self.record_scan(plan,volume)
                 return
             except Disconnected as exc:
                 if attempt == MAX_RETRIES:
@@ -1384,7 +1428,8 @@ class Controller:
                     self.alert('USB 已断开，请重新连接原手机。')
                     self.update(connection='interrupted', phone={})
                 self.wait_for_phone(plan)
-                plan = files.Plan(rows, device, plan.roots, plan.all_files, plan.mode, checked=plan.checked,rules=plan.rules,verify_all=plan.verify_all)
+                plan = files.Plan(rows, device, plan.roots, plan.all_files, plan.mode, checked=plan.checked,rules=plan.rules,verify_all=plan.verify_all,partial_scan=plan.partial_scan)
+                b.check(not plan.partial_scan or all(r[0] not in plan.state['files'] for r in plan.delta),'请标准扫描后续传。')
                 if plan.mode == 'mirror':
                     b.check((plan.absent, plan.missing, plan.prune, plan.renames) == approved,
                             '镜像清单已变化，请重新扫描确认。')

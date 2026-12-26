@@ -1,0 +1,148 @@
+"""Disposable per-library catalog and conservative, opt-in MediaStore import."""
+import ctypes
+import os
+import sqlite3
+import time
+import re
+import shlex
+import subprocess
+from contextlib import closing
+import backup as b
+import folder_store as fs
+import mobile_index as mobile
+import policies
+
+ERRORS=(OSError,ValueError,sqlite3.Error,subprocess.SubprocessError,OverflowError,TypeError)
+
+
+def scope(settings,volume,device,state):
+    token=mobile.key([str(b.ROOT),volume,device,mobile.policy(state)])
+    return settings.parent/'scan-v1'/(token+'.sqlite3')
+
+
+def validate(path):
+    home=path.parent.parent
+    fs.safe('scan-v1/'+path.name,home)
+    b.check(not home.resolve().is_relative_to(b.ROOT.resolve()),'索引目录与备份重叠。')
+    b.check(not path.exists() or path.stat().st_nlink==1,'索引不能是硬链接。')
+
+
+def record(path,state,stamp,previous=None,changed=None):
+    validate(path)
+    path.parent.mkdir(parents=True,exist_ok=True)
+    with closing(sqlite3.connect(path,timeout=1)) as db,db:
+        db.execute('pragma trusted_schema=off')
+        db.execute('create table if not exists anchor (id integer primary key, revision text, stamp real)')
+        db.execute('create table if not exists known (name text primary key, bytes integer, modified text, sha text) without rowid')
+        db.execute('begin immediate')
+        baseline=db.execute('select revision from anchor where id=1').fetchone()
+        if changed is not None and previous and baseline==(previous,):
+            for name in changed:
+                v=state['files'].get(name)
+                if v:
+                    db.execute('insert or replace into known values(?,?,?,?)',(name,v[0],str(v[1]),v[2]))
+                else:
+                    db.execute('delete from known where name=?',(name,))
+        elif baseline!=(state['revision'],):
+            db.execute('create temp table current as select * from known limit 0')
+            db.executemany('insert into current values(?,?,?,?)',
+                           ((n,v[0],str(v[1]),v[2]) for n,v in state['files'].items()))
+            db.execute('delete from known where name not in (select name from current)')
+            db.execute('insert or replace into known select * from current except select * from known')
+        db.execute('insert or replace into anchor values(1,?,?)',(state['revision'],stamp))
+        db.execute('pragma optimize')
+
+
+def recent(path,state,now):
+    validate(path)
+    with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=1)) as db:
+        db.execute('pragma trusted_schema=off')
+        row=db.execute('select revision,stamp from anchor where id=1').fetchone()
+        b.check(row and row[0]==state['revision'] and 0<=now-row[1]<604800,'需要标准扫描')
+        return int(row[1])
+
+
+def hints(since,roots):
+    clock=int(b.tool(b.shell('date +%s'),timeout=8).strip())
+    b.check(abs(clock-time.time())<600,'手机时间差异过大')
+    floor=since-86400
+    cmd=('content query --uri content://media/external_primary/file --projection _data '
+         f'--where "(media_type=1 OR media_type=3) AND is_pending=0 AND is_trashed=0 '
+         f'AND (date_added>={floor} OR date_modified>={floor})"')
+    output=b.tool(b.shell(cmd),timeout=40).decode().splitlines()
+    b.check(0<len(output)<=3000,'近期范围不确定')
+    names=set()
+    for i,line in enumerate(output):
+        m=re.fullmatch(r'Row: (\d+) _data=/(?:storage/emulated/0|sdcard)/(.+)',line)
+        b.check(m and int(m[1])==i and b.valid_folder(m[2]),'媒体库结果不完整')
+        name=m[2]
+        if mobile.media(name) and any(b.covers(root,name) for root in roots):
+            fs.validate(name)
+            names.add(name)
+    b.check(names,'没有可核对的近期媒体')
+    return sorted(names)
+
+
+def inspect(names):
+    rows=b.Inventory()
+    for i in range(0,len(names),64):
+        b.notify('checkpoint')
+        part=names[i:i+64]
+        args=' '.join(shlex.quote('./'+n) for n in part)
+        b.check(len(args.encode())<24000,'路径批次过长')
+        cmd=('cd /sdcard || exit 1; set -- '+args+
+             r"""; for f do p=$f; while [ "$p" != . ]; do [ ! -L "$p" ] || exit 2; p=${p%/*}; done; done; """
+             r"""toybox find "$@" -maxdepth 0 -type f -printf '%s %T@ ' -print0""")
+        raw=b.binary_result(cmd,b'').split(b'\0')
+        b.check(raw.pop()==b'' and len(raw)==len(part),'无法确认近期文件')
+        for item,n in zip(raw,part):
+            size,stamp,path=item.decode().split(' ',2)
+            b.check(path=='./'+n and size.isdigit() and re.fullmatch(r'-?\d+(?:\.\d+)?',stamp),'媒体属性不完整')
+            rows.append([n,int(size),stamp])
+    rows.directories=fs.parents(names)
+    return rows
+
+
+def narrow(settings,view,device,state):
+    b.check(state['mode']=='append' and view.state['device']==device and not state['allFiles']
+            and b.features().get('media') and b.features().get('scan')
+            and not any(b.ROOT.glob('.resume-*/progress.json')),'需要完整扫描')
+    path=scope(settings,view.volume,device,state)
+    since=recent(path,view.state,time.time())
+    rows=inspect(hints(since,b.normalize_roots(state['roots'])))
+    b.check(b.connect()==device,'手机已改变')
+    view.check_current()
+    for name,size,stamp in rows:
+        old=view.state['files'].get(name)
+        if old and old[:2]!=[size,stamp]:
+            raise ValueError('发现同名更新，转入标准扫描')
+    return policies.filtered(rows,state['rules']),since
+
+
+class Watch:
+    """Advisory Windows notifications only while a quick preview is awaiting approval."""
+    def __init__(self,root):
+        self.handle=None
+        if os.name=='nt':
+            k=ctypes.WinDLL('kernel32')
+            fn=k.FindFirstChangeNotificationW
+            fn.restype=ctypes.c_void_p
+            fn.argtypes=(ctypes.c_wchar_p,ctypes.c_int,ctypes.c_ulong)
+            h=fn(str(root),1,0x1f)
+            if h and h!=ctypes.c_void_p(-1).value:
+                self.handle=ctypes.c_void_p(h)
+                self.kernel=k
+
+    def changed(self):
+        return self.handle is not None and self.kernel.WaitForSingleObject(self.handle,0)!=258
+
+    def close(self):
+        if self.handle is not None:
+            self.kernel.FindCloseChangeNotification(self.handle)
+            self.handle=None
+
+    __del__=close
+
+
+def track(plan):
+    return sum(plan.local.get(n)!=[v[0],v[3]] for n,v in plan.state['files'].items())

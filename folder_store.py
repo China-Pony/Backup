@@ -186,7 +186,9 @@ def local_tree(root=None):
 
 
 class Plan:
-    def __init__(self, rows, device, roots, all_files, mode, fresh=False, *, checked=None, force=False, rules=None, verify_all=False):
+    def __init__(self, rows, device, roots, all_files, mode, fresh=False, *, checked=None, force=False, rules=None, verify_all=False, partial_scan=False):
+        b.check(not partial_scan or mode=='append','快速增量只允许只增不删。')
+        self.partial_scan=partial_scan
         self.verify_all=verify_all
         self.volume=destinations.volume(b.ROOT)
         self.rules=rules
@@ -226,7 +228,7 @@ class Plan:
         for name in self.local.keys() - managed.keys():
             b.check(name not in phone and not (mirror and in_scope(name)),
                     '当前备份内有未托管文件，请先移到其他位置：' + name)
-        absent = {n for n in managed if n not in phone and in_scope(n)}
+        absent = set() if partial_scan else {n for n in managed if n not in phone and in_scope(n)}
         self.absent = sorted(absent & self.local.keys())
         self.missing = sorted(absent - self.local.keys())
         self.remove = sorted(absent) if mirror else []
