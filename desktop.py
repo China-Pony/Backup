@@ -1283,9 +1283,10 @@ class Controller:
             scope=params.get('mobile') if kind=='scan' else None
             mode=self.state['mode']
             strategy=params.get('strategy','standard')
-            b.check(strategy in ('standard','quick','deep'),'未知扫描方式')
+            b.check(strategy in ('standard','quick','deep','adaptive'),'未知扫描方式')
             started=time.time()
             partial=False
+            measurement=None
             reason=''
             if kind=='scan' and 'mobile' in params:
                 roots=mobile.selection(self.reports.get('album'),scope,device,self.state)
@@ -1295,17 +1296,19 @@ class Controller:
                 mode=scope.get('mode',mode)
                 b.check(mode in ('append','mirror'),'未知相册同步模式。')
                 scope=dict(id=scope['id'],paths=roots,mode=mode)
-            elif kind=='scan' and strategy=='quick':
+            elif kind=='scan' and strategy in ('quick','adaptive'):
                 b.check(mode=='append','镜像必须完整扫描。')
                 try:
                     view=self.view_index(b.ROOT,destinations.check(b.ROOT,self.volume))
-                    rows,anchor=incremental.narrow(self.settings,view,device,self.state)
+                    rows,anchor=incremental.narrow(self.settings,view,device,self.state,adaptive=strategy=='adaptive')
                     partial=True
-                except incremental.ERRORS:
-                    reason='首次扫描、范围变化、同名更新或媒体库不可用，已改用标准扫描。'
-                    rows=self.inventory()
-            else:
+                except incremental.ERRORS as exc:
+                    why=str(exc) if isinstance(exc,incremental.StandardRequired) else '索引或媒体库查询不可用'
+                    reason=why+'，已使用标准扫描。'
+            if not scope and not partial:
+                t0=time.monotonic()
                 rows=self.inventory()
+                measurement=(len(rows),time.monotonic()-t0)
             if kind == 'test':
                 b.probe(rows)
                 return '样本测速完成。缓存会影响重复测试，以下为本次测量结果。'
@@ -1336,7 +1339,8 @@ class Controller:
             plan.previous_revision=plan.state['revision']
             changed_local=incremental.track(plan)
             if partial and (changed_local or any(r[0] in plan.state['files'] for r in plan.delta)):
-                return self.execute('scan',{'strategy':'standard','fallback':True})
+                return self.execute('scan',{'strategy':'standard','fallback':True,'adaptive':strategy=='adaptive'})
+            plan.measurement=measurement
             plan.baseline=0 if scope else anchor if partial else started
             if not plan.actions and not scope and not partial and plan.state['device']:
                 self.record_scan(plan,volume)
@@ -1359,7 +1363,7 @@ class Controller:
                 self.remember_inventory(device,volume,rows)
             with self.lock:
                 self.preview = (device, rows, volume, plan)
-                self.update(preview=dict(id=secrets.token_hex(12), quick=partial,deep=strategy=='deep',localChanges=changed_local,
+                self.update(preview=dict(id=secrets.token_hex(12), quick=partial,deep=strategy=='deep',adaptive=strategy=='adaptive' or params.get('adaptive') is True,localChanges=changed_local,
                                          risk=photo_safety.risk(plan,changed_local),
                                          scanNote=reason or ('本地文件有变化，已转标准扫描。' if params.get('fallback') else ''), longPaths=long_paths, count=len(delta), size=b.total(delta),
                                          usbBytes=b.total(plan.usb), usbCount=len(plan.usb),
@@ -1418,7 +1422,7 @@ class Controller:
             state=files.load()
             if state['revision']==plan.state['revision'] and not plan.repair:
                 changed={r[0] for r in plan.delta}|set(plan.remove)|set(plan.renames.values())
-                incremental.record(path,state,plan.baseline,plan.previous_revision,changed)
+                incremental.record(path,state,plan.baseline,plan.previous_revision,changed,plan.measurement)
         except incremental.ERRORS:
             self.update(mobileWarning='未更新快速索引，下次可用标准扫描。')
 

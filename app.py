@@ -269,6 +269,13 @@ def self_test():
                      'Microsoft.Web.WebView2.WinForms.dll'):
             if not (folder/name).is_file():
                 raise RuntimeError('Missing window dependency: '+name)
+        import paged_library
+        from sample_video import make_clip
+        with tempfile.TemporaryDirectory() as tmp:
+            clip=Path(tmp)/'test.webm'
+            clip.write_bytes(make_clip())
+            with Image.open(io.BytesIO(paged_library.video_frame(clip))) as thumbnail:
+                thumbnail.verify()
         import vision_engine as engine
         if not (Path(engine.cv2.data.haarcascades)/'haarcascade_eye_tree_eyeglasses.xml').is_file() or not engine.ort.get_available_providers():
             raise RuntimeError('Analysis runtime unavailable')

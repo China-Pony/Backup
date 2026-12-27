@@ -235,12 +235,18 @@ function go(next,menu=false) {
       (next==='stats'&&state.stats&&dashboard?.id!==state.stats)||
       (next==='returnPhone'&&state.returnScan&&rtReport?.id!==state.returnScan)))wakePage()
 }
+let showPlaceholders=false
+let scanStrategy='standard'
 let pendingLibrary=''
 async function update(op = 'state', data = {}) {
   const stamp = ++serial
   const next = await call(op, data)
   if (stamp !== serial) return
+  if(state&&(state.locationId!==next.locationId||state.mode!==next.mode||state.allFiles!==next.allFiles)){
+    scanStrategy='standard'
+  }
   if (state && state.locationId !== next.locationId) {
+    showPlaceholders=false
     clearNavigation()
     pendingLibrary=next.profileLocation===next.locationId&&['gallery','mobile'].includes(view)?view:''
     mobileScope=''
@@ -529,6 +535,7 @@ function paint() {
   const showChosen=$('.chosen-albums')?.open
   const expanded = $('.preview details')?.open && $('.preview')?.dataset.preview===s.preview?.id
   $('#page').innerHTML = { home, phone, returnPhone:returnPage, history: historyView, search: searchView, tools, settings:settingsPage, stats:statsPage, gallery:galleryPage, mobile:mobilePage }[view]()
+  if($('#scanStrategy'))$('#scanStrategy').value=scanStrategy
   if(view==='tools') filterTools()
   if(view==='returnPhone')drawReturn()
   else rtObserver?.disconnect()
@@ -624,7 +631,7 @@ function preview() {
   return `<section class="panel preview${mirror?' mirror':''}" data-preview="${esc(p.id)}"><div class="headline"><h2>${heading}</h2><span class="pill">${p.actions ? '等待确认' : p.quick?'近期无新增':'已是最新'}</span></div>
  ${p.risk?`<div class="alert warning"><div><b>异常变化 · 已暂停自动写入和并行分发</b><p>${esc(p.risk)}。请确认不是误删或异常加密。</p><label class="pick"><input type="checkbox" id="riskAck">我已核对明细，仅执行本次主盘备份</label></div></div>`:''}
  ${p.quick?'<p class="alert">仅导入近期媒体库中的新增原件，可能遗漏隐藏、未收录及配套文件。请定期标准扫描。</p>':''}
- ${p.deep?'<p class="sub">深度核验 · 按内容比对手机与电脑原件</p>':''}
+ <p class="sub" id="scanResultMode">${p.adaptive?'智能选择 · ':''}本次使用${p.deep?'深度核验 · 按内容比对手机与电脑原件':p.quick?'快速增量':'标准扫描'}</p>
  ${p.scanNote?'<p class="sub">'+esc(p.scanNote)+'</p>':''}
  ${p.localChanges?'<p class="alert">已有 '+num(p.localChanges)+' 项电脑文件属性变化或缺失，请检查变更明细。</p>':''}
  ${p.mobile?'<div class="alert"><div><b>仅同步所选相册 · '+(mirror?'镜像':'只增不删')+'</b><p>'+p.roots.map(r=>esc(sourceName(r))).join('、')+'</p><small>包含子目录及配套文件。其他目录和常规备份设置保持不变。</small></div></div>':''}
@@ -674,8 +681,8 @@ function home() {
     <div class="headline"><h2>备份设置</h2>${button('policyPanel','备份策略','link','sliders',disabled())}</div>
     ${modes()}
     <div class="setting"><label class="grow" for="scanStrategy">扫描方式</label>
-    <select id="scanStrategy" ${disabled()}><option value="standard">标准扫描</option>${s.mode==='append'?'<option value="quick">快速增量 · 近期新增</option>':''}<option value="deep">深度核验</option></select></div>
-    <small>快速增量仅导入近期媒体库新路径，未覆盖全部文件。不可用时自动标准扫描。</small>
+    <select id="scanStrategy" ${disabled()}><option value="standard">标准扫描</option>${s.mode==='append'&&!s.allFiles?'<option value="adaptive">智能选择</option><option value="quick">快速增量 · 近期新增</option>':''}<option value="deep">深度核验</option></select></div>
+    <small>${s.mode!=='append'||s.allFiles?'当前模式需要扫描完整目录。':'智能选择按上次扫描耗时和文件数选择标准或快速。快速增量只查近期媒体新路径，请定期标准扫描。'}</small>
     <button class="setting" data-act="checks" ${disabled()}>${icon('shield')}<span class="grow">完整性校验</span><span class="sub">${checkLabel()}</span>${icon('more')}</button>
     <div class="setting automation">${icon('clock')}<div class="grow">
       ${button('autoSettings','自动备份与提醒','plain','more','title="设置自动备份与提醒" '+disabled())}
@@ -861,8 +868,10 @@ function galleryPage() {
   if(mobileScope&&!group)return head+empty('这个相册已变化','请返回手机相册重新选择。')+button('mobile','返回手机相册')+'</section>'
   const shelf=group?'<div class="between shelf"><h3>'+esc(group.label)+' · '+num(group.rows.length)+' 项</h3><div class="actions">'+button('newCollection','新建相册','secondary','folder')+button('mobile','返回手机相册','link')+'</div></div>':collectionShelf()
   if (!album.items.length) return head+shelf+empty('还没有已备份的照片','选择含目录式备份的文件夹，或先完成一次备份。')+'</section>'
+  const hidden=currentCollection()||showPlaceholders?new Set():new Set(album.placeholders)
   const counts=new Map()
   for(const i of collectionRows()){
+    if(hidden.has(i))continue
     const r=album.items[i]
     const m=r[2].slice(0,7)
     if(m) counts.set(m,(counts.get(m)||0)+1)
@@ -882,6 +891,7 @@ function galleryPage() {
     ${!album.decoder?'<p class="alert error">当前 Python 缺少 Pillow，无法生成预览。</p>':''}
     ${album.analyzed?`<div class="alert">找到 ${num(album.groups.length)} 组相似照片，跳过 ${num(album.skipped)} 张无法解析的照片。分组仅供人工比对。${button('showSimilar','查看分组','link')}</div>`:''}
     ${shelf}${!album.canCollect||album.collectionError||group||addingTo()?studioBar():''}${aiSummary()}
+    ${currentCollection()?'':placeholderOption('showPlaceholders',album.placeholders?.length,showPlaceholders)}
     <div class="timeline" aria-label="按月浏览">${months.map((m,i)=>`<button class="secondary" aria-pressed="${photoMonth===m}" data-act="timeline" data-i="${i}">${esc(m)} <small>${num(counts.get(m))}</small></button>`).join('')}</div>
     <div class="searchbar space">
     ${selectList('photoFilter','智能相册',filters,photoFilter)}
@@ -900,7 +910,7 @@ function drawPhotos() {
   drawPageBack()
   const q=photoQ.toLowerCase().trim()
   const pane=$('#virtualPane')
-  const filterKey=JSON.stringify([album.id,album.collectionVersion,collectionId,addingId,mobileScope,q,photoOrder,photoFilter,photoMonth])
+  const filterKey=JSON.stringify([album.id,album.collectionVersion,collectionId,addingId,mobileScope,q,photoOrder,photoFilter,photoMonth,showPlaceholders])
   const sameRows=photoRangeKey===filterKey&&photoRangeAnalysis===aiResult
   const anchor=sameRows?pane?.topTile():0
   if(!sameRows) rangeStart=null
@@ -911,7 +921,8 @@ function drawPhotos() {
     const matches=i=>!photoFilter||photoFilter===album.origins[i]||extra(i)||
       (photoFilter==='photos'&&album.kinds[i]==='照片')||(photoFilter==='videos'&&album.kinds[i]==='视频')||
       (photoFilter==='large'&&album.items[i][1]>100000000)||(photoFilter==='similar'&&groupByPhoto.has(i))
-    photoRows=collectionRows().filter(i=>(!aiResult||aiResult.rank.has(i))&&matches(i)&&album.items[i][2].startsWith(photoMonth)&&
+    const hidden=currentCollection()||showPlaceholders?new Set():new Set(album.placeholders)
+    photoRows=collectionRows().filter(i=>!hidden.has(i)&&(!aiResult||aiResult.rank.has(i))&&matches(i)&&album.items[i][2].startsWith(photoMonth)&&
       (!q||[album.items[i][0],markOf(i).tags,markOf(i).note].some(v=>v?.toLowerCase().includes(q))))
     photoRows.sort((a,b)=>photoOrder==='big'?album.items[b][1]-album.items[a][1]:
       album.items[a][2].localeCompare(album.items[b][2])*(photoOrder==='old'?1:-1))
@@ -2296,6 +2307,13 @@ document.addEventListener('click', (e) => {
   if (el.dataset.act) handle(el.dataset.act, Number(el.dataset.i)).catch((e) => toast(e.message))
 })
 document.addEventListener('change', (e) => {
+  if(e.target.id==='showPlaceholders'){
+    showPlaceholders=e.target.checked
+    photoStart=0
+    revision=''
+    return paint()
+  }
+  if(e.target.id==='scanStrategy'){scanStrategy=e.target.value;return}
   if(e.target.dataset.pick!==undefined){
     pickRange(e.target)
     return selectionBar()

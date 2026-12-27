@@ -1,6 +1,10 @@
 'use strict'
 // Translate UI strings only. File rows, paths, user inputs and report bodies stay verbatim.
 const enLabels={
+ '扫描方式':'Scan method','标准扫描':'Standard scan','快速增量 · 近期新增':'Quick import · recent additions',
+ '深度核验':'Deep verification','智能选择':'Adaptive scan','当前模式需要扫描完整目录。':'This mode requires a full scan.',
+ '智能选择按上次扫描耗时和文件数选择标准或快速。快速增量只查近期媒体新路径，请定期标准扫描。':'Adaptive mode uses the last scan time and file count. Quick import only checks recent media at new paths. Run a standard scan periodically.',
+ '仅导入近期媒体库中的新增原件，可能遗漏隐藏、未收录及配套文件。请定期标准扫描。':'Only recent additions are imported. Run a standard scan periodically for hidden, unindexed and companion files.',
  '选中预览中的目标':'Select previewed drives','确认增量同步':'Confirm incremental sync','查看差异':'View changes',
  '上一次的原图预览 · 确认后将处理预览中的所有页。':'Last preview. Confirming applies all pages.',
  '下次预览时重新校验来源和目标原图':'Verify source and destination files again on the next preview',
@@ -132,6 +136,12 @@ function setLanguage(language) {
       const t=node.data.trim()
       if(!t||!node.parentElement||node.parentElement.closest('pre,textarea,.photo-path,.end-path,.end-info strong,.chosen-albums .grow,.quick-roots button,.album-name,.photo-grid,.folderRow,.path-pair,#detailRows,#libRows,#exif,.entry .grow,option:not([value])')) return
       const match=enLabels[t]||t
+        .replace(/^显示疑似占位文件（([\d,]+)）$/,'Show possible placeholders ($1)')
+        .replace(/^智能选择 · 本次使用快速增量$/,'Adaptive · Quick import used')
+        .replace(/^智能选择 · 本次使用标准扫描$/,'Adaptive · Standard scan used')
+        .replace(/^本次使用快速增量$/,'Quick import used')
+        .replace(/^本次使用标准扫描$/,'Standard scan used')
+        .replace(/^本次使用深度核验 · 按内容比对手机与电脑原件$/,'Deep verification · Compared original contents')
         .replace(/^即将永久删除 (\d+) 个回收区文件，不经过 Windows 回收站。请先核对路径和版本。$/,'Permanently delete $1 selected files? Windows Recycle Bin will be bypassed. Review each path and version.')
         .replace(/^([\d,]+) 个文件将按原目录移入回收区。仅清理已空的目录，手机上的文件不会被删除。$/,'Move $1 files to the backup recycle bin. Only empty folders are removed. Phone files stay intact.')
         .replace(/^回收区位于 (.*)，不会自动清空。$/,'Recycle bin (no automatic cleanup) · $1')

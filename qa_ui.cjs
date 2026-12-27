@@ -40,6 +40,13 @@ async function check() {
       tools:['replicaOpen','replicaQueue','vaultPanel','policyPanel','rescuePanel','tasks','prefs','health','auditPanel','spaceOptions','original','versions']
     }
     await page.locator('[data-act=scan]').first().waitFor()
+    for(const mode of ['quick','deep','adaptive','standard']){
+      await page.selectOption('#scanStrategy',mode)
+      const old=await page.locator('#scanStrategy').elementHandle()
+      await page.evaluate(()=>{revision='';paint()})
+      assert.equal(await old.evaluate(el=>el.isConnected),false)
+      assert.equal(await page.inputValue('#scanStrategy'),mode)
+    }
     for (const width of [320,375,768,820,1024,1440]) {
       await page.setViewportSize({width,height:width>1024?960:800})
       for (const view of ['home','phone','search','history','tools','stats','mobile','gallery','settings']) {

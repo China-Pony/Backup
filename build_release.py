@@ -28,7 +28,7 @@ def build(output, *, portable_only=False):
         root=Path(d)
         run(sys.executable,'-m','PyInstaller','--clean','--noconfirm','--windowed','--onedir',
             '--noupx','--exclude-module','pillow_heif','--collect-binaries','rawpy',
-            '--collect-binaries','onnxruntime','--collect-data','cv2',
+            '--collect-binaries','onnxruntime','--collect-data','cv2','--collect-binaries','cv2',
             '--name','Backup','--icon',str(ROOT/'web/logo.ico'),'--add-data',str(ROOT/'web')+':web','--specpath',d,
             '--distpath',root/'dist','--workpath',root/'work','--log-level','WARN','app.py')
         folder=root/'dist/Backup'

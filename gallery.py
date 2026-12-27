@@ -204,6 +204,7 @@ def scan(cache, dates=False, videos=False, similar=False, prior_rows=None, *, vi
         tmp.write_text(json.dumps({entries[i][2]:v for i,v in signatures.items()}),encoding='utf8')
         os.replace(tmp,fingerprints)
     base=dict(items=items, entries=entries, decoder=bool(Image),
+                placeholders=[i for i,e in enumerate(entries) if insights.placeholder(e[0],e[1])],
                 _device=state['device'], _revision=state['revision'],
                 _indexed=indexed,reused=reused,
                 _pairs=pairs, pairs={i:pairs[e[0]][:50] for i,e in enumerate(entries) if e[0] in pairs},

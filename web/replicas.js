@@ -267,6 +267,7 @@ async function drawUnion(opts={}){
       ${r.drives.map(d=>`<p>${d.online?'在线':'离线或待核对'} · ${esc(d.path)}<br>${num(d.items)} 条路径 · ${esc(d.seen||'尚未收录')}</p>`).join('')}
     </details>
     <p class="sub">按内容合并，点开查看所有路径。位置数含离线记录，不代表已校验的独立硬盘数。</p>
+    ${placeholderOption('unionPlaceholders',r.placeholderCount,opts.placeholders)}
     <div class="union-find">
       <input id="unionQuery" maxlength="256" value="${esc(opts.term||'')}" placeholder="搜索所有原始路径或文件名">
       ${selectList('unionDisk','备份位置',disks,opts.disk||'')}
@@ -280,6 +281,7 @@ async function drawUnion(opts={}){
       <span class="union-image" data-union="${a.rid}">${a.kind}</span>
       <b>${esc(a.name.split('/').pop())}</b><small>${a.locations} 个位置 · ${num(a.paths)} 条路径</small>
       ${a.conflict?'<strong>同路径有不同版本</strong>':''}</button>`).join('')||'<p>暂无匹配内容。可调整筛选条件，或连接登记过的硬盘后刷新。</p>'}</div></div>`)
+  if($('#unionPlaceholders'))$('#unionPlaceholders').onchange=()=>$('[data-act=unionFind]').click()
   $('#unionQuery').addEventListener('keydown',e=>{if(e.key==='Enter')$('[data-act=unionFind]').click()})
   loadUnionImages()
 }
@@ -353,5 +355,5 @@ async function unionAction(act,i){
     return
   }
   const offset=act==='unionFind'?0:unionData.offset+(act==='unionPrev'?-1:1)*unionData.limit
-  return drawUnion({id,term:$('#unionQuery').value,disk:$('#unionDisk').value,filter:$('#unionFilter').value,offset})
+  return drawUnion({id,term:$('#unionQuery').value,disk:$('#unionDisk').value,filter:$('#unionFilter').value,placeholders:!!$('#unionPlaceholders')?.checked,offset})
 }

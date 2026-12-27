@@ -81,9 +81,14 @@ def index_rows(db,key,state):
 
 def regroup(db):
     db.execute('drop table if exists groups_v1')
+    db.create_function('is_placeholder',2,insights.placeholder,deterministic=True)
     db.execute('''create table groups_v1 as
-        select sha,min(rid) as first_id,count(distinct member) as disks,count(*) as paths,
-        max(stamp) as newest,0 as conflict from media group by sha''')
+        select sha,coalesce(min(case when skip=0 then rid end),min(rid)) as first_id,
+        count(distinct member) as disks,count(*) as paths,
+        max(stamp) as newest,0 as conflict,min(skip) as placeholder from
+        (select sha,rid,member,stamp,case when bytes<32 then is_placeholder(name,bytes)
+            else 0 end as skip from media) group by sha''')
+    db.execute('create index group_placeholders on groups_v1(placeholder,newest,first_id)')
     db.execute('create unique index groups_sha on groups_v1(sha)')
     db.execute('create index groups_time on groups_v1(newest,first_id)')
     db.execute('''update groups_v1 set conflict=1 where sha in
@@ -142,7 +147,7 @@ def refresh(c):
             except (ValueError,OSError,KeyError,TypeError,OverflowError,IndexError):
                 db.execute('rollback to per_disk')
             db.execute('release per_disk')
-        if dirty or not db.execute("select 1 from sqlite_master where name='groups_v1'").fetchone():
+        if dirty or 'placeholder' not in {col[1] for col in db.execute('pragma table_info(groups_v1)')}:
             b.notify('phase',label='合并相同内容并检查同名冲突')
             regroup(db)
         db.execute('delete from session')
@@ -168,7 +173,8 @@ def page(db,data):
     offset=data.get('offset',0)
     b.check(isinstance(term,str) and len(term)<=256 and mode in ('all','only','conflict','duplicate')
             and type(offset)==int and 0<=offset<2**31,'筛选条件无效。')
-    conditions=[]
+    hidden=db.execute('select count(*) from groups_v1 where placeholder=1').fetchone()[0]
+    conditions=[] if data.get('placeholders') is True or not hidden else ['g.placeholder=0']
     params=[]
     if term or data.get('disk'):
         q='select sha from media where instr(fold,?)>0'
@@ -186,7 +192,7 @@ def page(db,data):
     for g in db.execute('select *'+source+' order by newest desc,first_id desc limit ? offset ?',(*params,LIMIT,offset)):
         r=db.execute('select * from media where rid=?',(g['first_id'],)).fetchone()
         rows.append(dict(item(r),locations=g['disks'],paths=g['paths'],conflict=bool(g['conflict'])))
-    return dict(total=total,offset=offset,limit=LIMIT,rows=rows)
+    return dict(total=total,offset=offset,limit=LIMIT,rows=rows,placeholderCount=hidden)
 
 
 def candidates(db,rid,related=False):

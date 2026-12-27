@@ -247,6 +247,9 @@ async function previewHandle(act,i){
 }
 
 let tilesAfter=0,scrollIdle,sliceObserver
+function placeholderOption(id,count,checked){
+  return count?`<label class="pick" title="空文件或隐藏路径下不足 32 字节的媒体文件。原件和相册记录均保留。"><input type="checkbox" id="${id}" ${checked?'checked':''}>显示疑似占位文件（${num(count)}）</label>`:''
+}
 function pageGrid(){
   const p=album.page
   const pages=Math.max(1,Math.ceil(p.total/p.limit))
@@ -254,6 +257,7 @@ function pageGrid(){
   return `<section class="panel library"><div class="headline"><h2>分页快览</h2><div class="actions">
     ${button('previewOptions','预览与缓存')}${button('pageFull','完整图库与整理','primary','layers')}</div></div>
     <p class="sub">按文件修改时间浏览。每页最多 ${p.limit} 项。选片、标签、拍摄时间和智能检索请进入完整图库。</p>
+    ${placeholderOption('slicePlaceholders',p.placeholderCount,p.placeholders)}
     <form class="actions" id="sliceForm"><input aria-label="搜索备份路径" placeholder="搜索文件名或目录" maxlength="256" id="sliceTerm" value="${esc(p.term)}">
     ${selectList('sliceKind','类型',[['','全部'],['照片','照片'],['视频','视频']],p.filter)}
     ${selectList('sliceOrder','排序',[['new','最新'],['old','最早'],['big','最大']],p.order)}
@@ -265,6 +269,7 @@ function pageGrid(){
     <div id="pageSlice" class="photo-grid space">${album.items.map(([name,bytes,date],i)=>`<div class="photo-tile"><button data-act="pageOpen" data-i="${i}" title="${esc(name)}"><span class="photo-box" data-index="${i}">加载中</span><b>${esc(name.split('/').pop())}</b><small>${esc(date.slice(0,10))} · ${size(bytes)}</small></button></div>`).join('')||'无匹配文件'}</div></section>`
 }
 function drawSlice(){
+  if($('#slicePlaceholders'))$('#slicePlaceholders').onchange=()=>$('[data-act=pageApply]').click()
   $('#sliceForm').onsubmit=e=>{e.preventDefault();sliceAction('pageApply').catch(e=>toast(e.message))}
   sliceObserver?.disconnect()
   const grid=$('#pageSlice'),queue=new Set()
@@ -307,6 +312,6 @@ async function sliceAction(act,i){
   const p=album.page
   const offset=act==='pageNext'?p.offset+p.limit:act==='pagePrev'?p.offset-p.limit:
     act==='pageJump'?(Math.trunc(+$('#slicePage').value)-1)*p.limit:0
-  const params=act==='pageApply'?{term:$('#sliceTerm').value,filter:$('#sliceKind').value,order:$('#sliceOrder').value}:p
+  const params=act==='pageApply'?{term:$('#sliceTerm').value,filter:$('#sliceKind').value,order:$('#sliceOrder').value,placeholders:!!$('#slicePlaceholders')?.checked}:p
   await start('album',{...params,offset:Math.max(0,offset),paged:true})
 }

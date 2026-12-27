@@ -36,7 +36,7 @@ def validate(path):
     guard_database(path,path.parent.parent)
 
 
-def record(path,state,stamp,previous=None,changed=None):
+def record(path,state,stamp,previous=None,changed=None,measurement=None):
     validate(path)
     path.parent.mkdir(parents=True,exist_ok=True)
     with closing(sqlite3.connect(path,timeout=1)) as db,db:
@@ -59,7 +59,34 @@ def record(path,state,stamp,previous=None,changed=None):
             db.execute('delete from known where name not in (select name from current)')
             db.execute('insert or replace into known select * from current except select * from known')
         db.execute('insert or replace into anchor values(1,?,?)',(state['revision'],stamp))
+        if measurement is not None:
+            db.execute('create table if not exists sample (id integer primary key, items integer, seconds real)')
+            db.execute('insert or replace into sample values(1,?,?)',measurement)
         db.execute('pragma optimize')
+
+
+class StandardRequired(ValueError):
+    """Only these reasons are safe to expose in a fallback notice."""
+
+
+def prefer_standard(path,state):
+    """A fast directory walk can cost less than a single MediaStore round trip."""
+    validate(path)
+    if not path.is_file():
+        return '尚无此手机、位置和范围的扫描基线'
+    with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=1)) as db:
+        db.execute('pragma trusted_schema=off')
+        if db.execute("select 1 from sqlite_master where type='table' and name='sample'").fetchone():
+            row=db.execute('select items,seconds from sample where id=1').fetchone()
+            if row:
+                count,seconds=row
+                if 0<=seconds<0.75 or (count<=512 and 0<=seconds<1.3):
+                    return f'上次枚举 {count} 项仅用 {seconds:.2f} 秒，直接扫描预计更快'
+                return ''
+    # A 3.7–3.10 baseline has no measured duration.
+    if len(state['files'])<=512:
+        return '已有文件较少，先测量完整目录的扫描时间'
+    return ''
 
 
 def recent(path,state,now):
@@ -67,7 +94,10 @@ def recent(path,state,now):
     with closing(sqlite3.connect(path.as_uri()+'?mode=ro',uri=True,timeout=1)) as db:
         db.execute('pragma trusted_schema=off')
         row=db.execute('select revision,stamp from anchor where id=1').fetchone()
-        b.check(row and row[0]==state['revision'] and 0<=now-row[1]<604800,'需要标准扫描')
+        if not row or row[0]!=state['revision']:
+            raise StandardRequired('备份清单与快速索引不一致')
+        if not 0<=now-row[1]<604800:
+            raise StandardRequired('上次标准扫描已超过 7 天或时间有变化')
         return int(row[1])
 
 
@@ -79,7 +109,10 @@ def hints(since,roots):
          f'--where "(media_type=1 OR media_type=3) AND is_pending=0 AND is_trashed=0 '
          f'AND (date_added>={floor} OR date_modified>={floor})"')
     output=b.tool(b.shell(cmd),timeout=40).decode().splitlines()
-    b.check(0<len(output)<=3000,'近期范围不确定')
+    if output==['No result found.'] or not output:
+        raise StandardRequired('媒体库没有返回近期文件')
+    if len(output)>3000:
+        raise StandardRequired('近期候选超过 3,000 项')
     names=set()
     for i,line in enumerate(output):
         m=re.fullmatch(r'Row: (\d+) _data=/(?:storage/emulated/0|sdcard)/(.+)',line)
@@ -88,7 +121,8 @@ def hints(since,roots):
         if mobile.media(name) and any(b.covers(root,name) for root in roots):
             fs.validate(name)
             names.add(name)
-    b.check(names,'没有可核对的近期媒体')
+    if not names:
+        raise StandardRequired('所选范围没有可核对的近期媒体')
     return sorted(names)
 
 
@@ -112,11 +146,22 @@ def inspect(names):
     return rows
 
 
-def narrow(settings,view,device,state):
-    b.check(state['mode']=='append' and view.state['device']==device and not state['allFiles']
-            and b.features().get('media') and b.features().get('scan')
-            and not any(b.ROOT.glob('.resume-*/progress.json')),'需要完整扫描')
+def narrow(settings,view,device,state,*,adaptive=False):
+    if state['mode']!='append' or state['allFiles']:
+        raise StandardRequired('当前策略需要完整扫描')
+    if view.state['device']!=device:
+        raise StandardRequired('此手机尚无匹配的备份')
+    if not b.features().get('media') or not b.features().get('scan'):
+        raise StandardRequired('手机不支持快速媒体查询')
+    if any(b.ROOT.glob('.resume-*/progress.json')):
+        raise StandardRequired('检测到传输断点，需核对完整目录')
     path=scope(settings,view.volume,device,state)
+    if adaptive:
+        reason=prefer_standard(path,view.state)
+        if reason:
+            raise StandardRequired(reason)
+    if not path.is_file():
+        raise StandardRequired('尚无此手机、位置和范围的扫描基线')
     since=recent(path,view.state,time.time())
     rows=inspect(hints(since,b.normalize_roots(state['roots'])))
     b.check(b.connect()==device,'手机已改变')
@@ -124,7 +169,7 @@ def narrow(settings,view,device,state):
     for name,size,stamp in rows:
         old=view.state['files'].get(name)
         if old and old[:2]!=[size,stamp]:
-            raise ValueError('发现同名更新，转入标准扫描')
+            raise StandardRequired('近期媒体存在同名更新')
     return policies.filtered(rows,state['rules']),since
 
 

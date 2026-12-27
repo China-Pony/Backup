@@ -27,6 +27,11 @@ def category(name):
     return '照片' if ext in b.MEDIA else '其他'
 
 
+def placeholder(name,size):
+    """Presentation only. Never discard a path from a backup or a collection."""
+    return size==0 or size<32 and (name.startswith('.') or '/.' in name)
+
+
 def month(stamp):
     try:
         t=float(stamp)
