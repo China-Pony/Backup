@@ -27,7 +27,7 @@ def build(output, *, portable_only=False):
     with tempfile.TemporaryDirectory() as d:
         root=Path(d)
         run(sys.executable,'-m','PyInstaller','--clean','--noconfirm','--windowed','--onedir',
-            '--noupx','--exclude-module','pillow_heif','--collect-binaries','rawpy',
+            '--noupx','--hidden-import','_libvips','--exclude-module','pillow_heif','--collect-binaries','rawpy',
             '--collect-binaries','onnxruntime','--collect-data','cv2','--collect-binaries','cv2',
             '--name','Backup','--icon',str(ROOT/'web/logo.ico'),'--add-data',str(ROOT/'web')+':web','--specpath',d,
             '--distpath',root/'dist','--workpath',root/'work','--log-level','WARN','app.py')
@@ -38,7 +38,7 @@ def build(output, *, portable_only=False):
         licenses=folder/'licenses'
         licenses.mkdir()
         shutil.copy(Path(sys.base_prefix)/'LICENSE.txt',licenses/'Python.txt')
-        for name in ('Pillow','PyInstaller','cryptography','cffi','pycparser','pi-heif','rawpy','numpy','opencv-python-headless','onnxruntime-directml','flatbuffers','protobuf','sympy','mpmath'):
+        for name in ('Pillow','pyvips','pyvips-binary','PyInstaller','cryptography','cffi','pycparser','pi-heif','rawpy','numpy','opencv-python-headless','onnxruntime-directml','flatbuffers','protobuf','sympy','mpmath'):
             for p in metadata.files(name):
                 if p.name.lower().startswith(('license','thirdpartynotices','copying')) and '.dist-info/licenses/' not in str(p) and p.suffix.lower() in ('','.txt','.md'):
                     target=licenses/name/p.name
@@ -49,6 +49,12 @@ def build(output, *, portable_only=False):
                     target=licenses/name/rel
                     target.parent.mkdir(parents=True,exist_ok=True)
                     shutil.copy(p.locate(),target)
+        (licenses/'libvips.txt').write_text(
+            'This package includes the dynamically linked libvips library from pyvips-binary '
+            +metadata.version('pyvips-binary')+'. See https://github.com/libvips/pyvips and '
+            'https://github.com/kleisauke/libvips-packaging for the binding and build recipes. '
+            'Source: https://github.com/libvips/libvips (LGPL). '
+            'https://www.gnu.org/licenses/lgpl-3.0.html',encoding='utf-8')
         out=output/f'Backup-{tag}-windows-x64.zip'
         with zipfile.ZipFile(out,'w',zipfile.ZIP_DEFLATED) as archive:
             for p in sorted(folder.rglob('*')):

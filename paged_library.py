@@ -112,7 +112,7 @@ def _container(header):
             or header[:4]==b'RIFF' and header[8:12]==b'AVI ')
 
 
-def video_frame(path):
+def video_frame(path, *, quick=False):
     import cv2
     with _decoders, path.open('rb') as stream:
         header=stream.read(32)
@@ -121,15 +121,15 @@ def video_frame(path):
             stream.seek(0)
             try:
                 cap=cv2.VideoCapture(stream,cv2.CAP_FFMPEG,[cv2.CAP_PROP_N_THREADS,2])
-                return _best_frame(cv2,cap)
+                return _best_frame(cv2,cap,quick)
             except (ValueError,cv2.error):
                 pass
         if cv2.videoio_registry.hasBackend(cv2.CAP_MSMF):
-            return _best_frame(cv2,cv2.VideoCapture(str(path),cv2.CAP_MSMF))
+            return _best_frame(cv2,cv2.VideoCapture(str(path),cv2.CAP_MSMF),quick)
     raise ValueError('本地解码器无法读取此视频，请在图库中尝试播放。')
 
 
-def _best_frame(cv2,cap):
+def _best_frame(cv2,cap,quick=False):
     try:
         b.check(cap.isOpened(),'无法打开视频')
         width,height=cap.get(3),cap.get(4)
@@ -137,8 +137,8 @@ def _best_frame(cv2,cap):
         count=cap.get(cv2.CAP_PROP_FRAME_COUNT)
         best=None
         score=-1
-        for pos in (.12,.35,.62):
-            if count>1:
+        for pos in ((0,.12) if quick else (.12,.35,.62)):
+            if pos and count>1:
                 cap.set(cv2.CAP_PROP_POS_FRAMES,int(count*pos))
             ok,frame=cap.read()
             if ok:
@@ -148,6 +148,8 @@ def _best_frame(cv2,cap):
                 contrast=cv2.cvtColor(small,cv2.COLOR_BGR2GRAY).std()
                 if contrast>score:
                     score,best=contrast,small
+                if quick and score>8:
+                    break
         b.check(best is not None,'没有可读画面')
         ok,jpeg=cv2.imencode('.jpg',best)
         b.check(ok,'无法编码预览')

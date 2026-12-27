@@ -12,6 +12,7 @@ import threading
 import backup as b
 import folder_store as fs
 import insights
+import large_image
 import studio
 
 try:
@@ -219,12 +220,33 @@ def render(path, large, small=False):
     return dict(data=base64.b64encode(render_bytes(path, large, small)).decode('ascii'))
 
 
+# Serialize only the compressed JPEG read. Two independent decoders can then
+# process pixels without interleaving thousands of small seeks on a spinning disk.
+_sequential = threading.Lock()
+
+
+@contextmanager
+def preview_pixels(path):
+    if path.suffix.lower() in ('.jpg','.jpeg'):
+        with _sequential, path.open('rb') as f:
+            size=os.fstat(f.fileno()).st_size
+            raw=f.read(size) if 128*1024 <= size <= 24*1024**2 else None
+        if raw is not None:
+            b.check(len(raw)==size,'图片读取不完整。')
+            with io.BytesIO(raw) as stream, open_pixels(path,source=stream) as im:
+                yield im
+            return
+    with open_pixels(path) as im:
+        yield im
+
+
 def render_bytes(path, large, small=False):
     with decoders:
         b.check(Image is not None, '本机缺少 Pillow，无法显示缩略图。')
         try:
-            with open_pixels(path) as im:
-                b.check(im.width * im.height <= 85000000,'照片尺寸过大。')
+            with preview_pixels(path) as im:
+                if im.width * im.height > large_image.LIMIT:
+                    raise large_image.Large()
                 edge = 1920 if large else 180 if small else 360
                 # Let libjpeg downsample during decode. Ask for the scaled aspect
                 # ratio so portrait photos are not decoded at full resolution.
@@ -236,6 +258,8 @@ def render_bytes(path, large, small=False):
                 out = io.BytesIO()
                 frame.save(out, 'JPEG', quality=90 if large else 78)
                 return out.getvalue()
+        except (large_image.Large,Image.DecompressionBombError):
+            return large_image.render(path, 1920 if large else 180 if small else 360)[0]
         except ImportError as exc:
             raise ValueError('缺少 DNG 解码组件，请使用最新版或安装 rawpy。') from exc
         except Exception as exc:
@@ -243,19 +267,24 @@ def render_bytes(path, large, small=False):
                 raise ValueError('无法解码 PNG，请检查文件格式和完整性。预览失败不会改动原件。') from exc
             raise ValueError('此照片暂不支持预览或内容异常。') from exc
 
-def detail_image(path):
+def detail_image(path, *, tiles=False, region=None):
     """Load native pixels on demand. Encode less common formats for the browser."""
     with decoders:
         b.check(Image is not None, '本机缺少 Pillow，无法放大预览。')
+        if region is not None:
+            return large_image.render(path, 2560, region)
         try:
             with path.open('rb') as stream, open_pixels(path, full=True, source=stream) as im:
-                b.check(im.width * im.height <= 85000000, '照片尺寸过大。')
+                if im.width * im.height > large_image.LIMIT:
+                    raise large_image.Large()
                 if im.format in ('JPEG', 'PNG', 'WEBP') and os.fstat(stream.fileno()).st_size <= 96*1024**2:
                     stream.seek(0)
                     return stream.read(), Image.MIME[im.format]
                 out = io.BytesIO()
                 ImageOps.exif_transpose(im).convert('RGB').save(out, 'JPEG', quality=95)
                 return out.getvalue(), 'image/jpeg'
+        except (large_image.Large,Image.DecompressionBombError):
+            return large_image.render(path, 2560, describe=tiles)
         except Exception as exc:
             raise ValueError('无法读取高清预览，请检查原件格式和尺寸。') from exc
 

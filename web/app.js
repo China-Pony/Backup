@@ -139,13 +139,13 @@ const empty = (heading, desc) => `<div class="empty">
 <path d="M14 31q0-3 4-3h57q3 0 3 3l-4 23q-1 4-5 4H23q-4 0-5-4z" fill="#e8f5ef" stroke="#86b4a7" stroke-width="1.5"/>
 <path d="M41 39h11" stroke="#75a99a" stroke-width="3" stroke-linecap="round"/>
 </svg><h3>${heading}</h3><p>${desc}</p></div>`
-async function call(op, data = {}) {
+async function call(op, data = {}, signal) {
   const timeout={state:15000,ping:20000,probe:3000,windowState:5000,report:60000}[op]
   const controller=new AbortController()
   const timer=timeout?setTimeout(()=>controller.abort(),timeout):null
   try{
     const r=await fetch('/api',{
-      method:'POST',signal:controller.signal,keepalive:op==='windowEvent'||op==='windowState'||
+      method:'POST',signal:signal||controller.signal,keepalive:op==='windowEvent'||op==='windowState'||
         (op==='collection'&&data.action==='draft'&&data.selection?.length<40000),
       headers:{'Content-Type':'application/json','X-Session':session,'X-Window':windowId},
       body:JSON.stringify({op,locationId:state?.locationId,...data})
@@ -289,7 +289,10 @@ async function update(op = 'state', data = {}) {
   }
   const enteredOnline=state?.connection!=='online'&&next.connection==='online'
   if((state?.returnScan!==next.returnScan||state?.returnPlan!==next.returnPlan)&&$('#rtConfirm,#rtMedia'))close()
+  if(state&&state.previewCache!==next.previewCache)clearThumbnailMemory()
   state = next
+  const jobIndicator=$('[data-act=mediaJobOpen].secondary')
+  if(jobIndicator)jobIndicator.classList.toggle('job-live',!!next.mediaActive)
   await loadPage(stamp)
   if(stamp!==serial)return
   if(pendingLibrary&&!state.busy){
@@ -869,6 +872,7 @@ function galleryPage() {
     ${album?.canCollect?button('aiPanel','本地智能相册','secondary','search',disabled()):''}
     ${button('pageStart','分页快览','secondary','grid',disabled())}
     ${button('previewOptions','预览与缓存')}
+    ${ready?button('mediaJobOpen','媒体健康检查','secondary','shield'):''}
     ${!ready?button('reloadAlbum','刷新','secondary','refresh',disabled()):''}
     ${button('similar','查找相似照片','secondary','search',disabled())}
     ${button('readDates','读取拍摄时间','secondary','clock',disabled())}
@@ -979,8 +983,21 @@ function drawPhotos() {
   loadTiles()
 }
 // Cap concurrent reads across scroll events, not per screenful. Drop off-screen work.
-let tileQueue=[],tileReads=0
+let tileQueue=[],tileReads=0,tileTimer,tileBatch=false
+const tileFlights=new Map()
+const smallTile=box=>box.clientWidth*devicePixelRatio<=180
+function tileHit(box){
+  const i=+box.dataset.index
+  return album.kinds[i]==='视频'?videoPosters.has(cacheKey(i)):
+    thumbMemory.has(album.id+'-'+i+'-'+Number(smallTile(box)))
+}
 function loadTiles(){
+  for(const [box,flight] of tileFlights){
+    if(!box.isConnected){
+      flight.abort()
+      tileFlights.delete(box)
+    }
+  }
   tileQueue=[...document.querySelectorAll('#photos .photo-box:not([data-loading])')]
   const pane=$('#virtualPane')
   if(pane){
@@ -992,20 +1009,67 @@ function loadTiles(){
   }
   flushTiles()
 }
+async function probeTiles(boxes,small){
+  const source=album
+  tileBatch=true
+  try{
+    const {items}=await call('cache',{action:'tiles',id:source.id,indices:boxes.map(b=>+b.dataset.index),small})
+    if(source!==album)return
+    for(const box of boxes){
+      if(!box.isConnected)continue
+      const i=+box.dataset.index,data=items[i]
+      box.dataset.probed='1'
+      if(!data)continue
+      if(source.kinds[i]==='视频')rememberPoster(cacheKey(i),data)
+      else{
+        const bytes=Uint8Array.fromBase64?Uint8Array.fromBase64(data):Uint8Array.from(atob(data),v=>v.charCodeAt(0))
+        thumbnail(source.id,i,small,null,new Blob([bytes],{type:'image/jpeg'}))
+      }
+    }
+  }catch{
+    for(const box of boxes)box.dataset.probed='1'
+  }finally{
+    tileBatch=false
+    flushTiles()
+  }
+}
 function flushTiles(){
-  if($('dialog[open] .lightroom'))return
-  while(tileReads<2&&tileQueue.length){
+  clearTimeout(tileTimer)
+  if(!album||tileBatch||$('dialog[open] .lightroom'))return
+  tileQueue=tileQueue.filter(box=>box.isConnected)
+  if(!tileQueue.length)return
+  const rapid=($('#virtualPane')?.rapidUntil||0)-performance.now()
+  if(rapid>0&&!tileHit(tileQueue[0])){
+    tileTimer=setTimeout(flushTiles,Math.ceil(rapid))
+    return
+  }
+  if(state.previewCache){
+    const pending=tileQueue.filter(b=>!b.dataset.probed&&!tileHit(b))
+    if(pending.length&&!tileHit(tileQueue[0])){
+      const small=smallTile(pending[0])
+      const size=pending.length>14&&!pending[0].closest('#photos')?.querySelector('[data-probed]')?4:48
+      return probeTiles(pending.filter(b=>smallTile(b)===small).slice(0,size),small)
+    }
+  }
+  while(tileQueue.length&&(tileReads<2||tileReads<12&&tileHit(tileQueue[0]))){
+    if(state.previewCache&&!tileQueue[0].dataset.probed&&!tileHit(tileQueue[0]))return flushTiles()
     const box=tileQueue.shift()
     if(!box.isConnected||!album)continue
     box.dataset.loading='true'
     tileReads++
-    fillPhoto(box,+box.dataset.index).finally(()=>{tileReads--;flushTiles()})
+    const flight=new AbortController()
+    tileFlights.set(box,flight)
+    fillPhoto(box,+box.dataset.index,flight.signal).finally(()=>{
+      tileFlights.delete(box)
+      tileReads--
+      flushTiles()
+    })
   }
 }
-async function fillPhoto(box,index) {
+async function fillPhoto(box,index,signal) {
   try {
-    if(album.kinds[index]==='视频')return await videoCover(box,index)
-    const r=await thumbnail(album.id,index,box.clientWidth*devicePixelRatio<=180)
+    if(album.kinds[index]==='视频')return await videoCover(box,index,signal)
+    const r=await thumbnail(album.id,index,smallTile(box),signal)
     if(!box.isConnected)return
     const img=jpeg(r)
     img.alt=album.items[index][0]
@@ -1698,7 +1762,8 @@ async function handle(act, i) {
   if(act.startsWith('lens'))return lensAction(act,i)
   if(act.startsWith('union'))return unionAction(act,i)
   if(['pageStart','pageApply','pageFull','pagePrev','pageNext','pageOpen','pageJump'].includes(act))return sliceAction(act,i)
-  if(['cacheOptimize','cacheCoverage','cacheWarm'].includes(act))return previewHandle(act,i)
+  if(act.startsWith('mediaJob'))return mediaJobAction(act,i)
+  if(['cacheOptimize','cacheCoverage','cacheWarm','cacheVideos'].includes(act))return previewHandle(act,i)
   if(act==='jumpTo') return jumpTo(i)
   if(act==='toSelection')return $('#selectionBar')?.scrollIntoView({block:'center'})
   if(act==='galleryTools'){

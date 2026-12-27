@@ -1,6 +1,9 @@
 'use strict'
 // Translate UI strings only. File rows, paths, user inputs and report bodies stay verbatim.
 const enLabels={
+ '媒体健康检查':'Media health','媒体健康与后台任务':'Media health and background jobs',
+ '快速检查':'Quick check','深度检查':'Deep check','查看后台任务':'View background job',
+ '继续补齐预览':'Fill missing previews','只补视频封面':'Video covers only',
  '本地图库':'Local library','图库工具':'Library tools','新建动态相册':'New smart album','索引与迁移':'Catalog & transfer',
  '分页快览':'Quick pages','预览与缓存':'Preview cache','查找相似照片':'Find similar photos','读取拍摄时间':'Read capture dates',
  '本地智能相册':'Local AI','照片墙':'Grid','时间线':'Timeline','详细':'Details','查看已选':'Review picks',

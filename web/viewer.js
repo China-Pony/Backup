@@ -8,6 +8,13 @@ const viewerButton=(act,label,symbol,extra='')=>
 
 function startViewer(){
   showDetails=false
+  // Free off-screen video decoders before opening a full-size player.
+  for(const [box,flight] of tileFlights){
+    if(album.kinds[+box.dataset.index]==='视频'){
+      flight.abort()
+      delete box.dataset.loading
+    }
+  }
   showDialog('媒体预览',`<div class="viewer lightroom">
     <div class="viewer-main">
       <div class="lens-canvas">
@@ -41,10 +48,11 @@ function discardStage(){
   if(!slide)return
   slide.box.disconnectZoom?.()
   slide.box.cancelScrub?.()
+  clearTimeout(slide.primeTimer)
   if(slide.poster)URL.revokeObjectURL(slide.poster)
   const video=slide.box.querySelector('video')
   if(video){
-    video.onended=video.onerror=video.onloadeddata=null
+    video.onended=video.onerror=video.onloadeddata=video.onseeked=video.oncanplay=null
     video.pause()
     video.removeAttribute('src')
     video.load()
@@ -67,7 +75,8 @@ function leaveViewer(){
     }
   }
   starChanged=false
-  flushTiles()
+  if($('#photos'))loadTiles()
+  else flushTiles()
 }
 function isCurrent(s){
   return s===slide&&s.box.isConnected&&$('dialog').open&&s.source===album&&album.id===state.album
@@ -280,6 +289,7 @@ function enableSwipe(s){
     if(Math.abs(dx)>55&&Math.abs(dx)>2*Math.abs(dy))lightbox(s.index+(dx<0?1:-1))
   },{passive:true})
 }
+let uhdPrimed=false
 async function showMovie(s){
   const {box,id}=s
   try{
@@ -295,14 +305,56 @@ async function showMovie(s){
       video.poster=s.poster
     }
     video.onloadeddata=()=>{
-      if(!isCurrent(s))return
-      box.dataset.ready='true'
-      if(autoPlay)playMovie(s,video)
+      if(!isCurrent(s)||box.dataset.ready)return
+      video.onloadeddata=null
+      const ready=()=>{
+        clearTimeout(s.primeTimer)
+        video.onseeked=null
+        video.removeEventListener('play',ready)
+        if(!isCurrent(s)||box.dataset.ready)return
+        if(video.seeking||video.readyState<2){
+          video.onseeked=video.oncanplay=ready
+          return
+        }
+        video.oncanplay=null
+        delete box.dataset.buffering
+        video.controls=true
+        box.dataset.ready='true'
+        if(autoPlay)playMovie(s,video)
+        if(!poster&&state.previewCache)savePlayerCover(s,video)
+      }
+      // Warm the first UHD decoder once per window without starting audio or playback.
+      // Seek to a neighbouring frame and back. A user-initiated seek/play wins.
+      if(!uhdPrimed&&video.videoWidth*video.videoHeight>=8000000&&r.size>=1024**3&&
+          video.duration>2&&video.paused&&video.currentTime===0&&video.seekable.length){
+        box.dataset.buffering='true'
+        let returning=false
+        const restore=()=>{
+          if(!isCurrent(s)||!video.paused||video.currentTime>.05)return ready()
+          if(returning){
+            uhdPrimed=true
+            return ready()
+          }
+          returning=true
+          try{video.currentTime=0}catch{ready()}
+        }
+        video.onseeked=restore
+        video.addEventListener('play',ready,{once:true})
+        s.primeTimer=setTimeout(()=>{
+          if(!returning&&isCurrent(s)&&video.paused&&video.currentTime>0&&video.currentTime<=.05){
+            try{video.currentTime=0}catch{}
+          }
+          ready()
+        },1450)
+        try{video.currentTime=.035}catch{ready()}
+      }else ready()
     }
     video.onended=()=>{if(isCurrent(s)&&autoPlay)advance(s)}
     video.onerror=()=>{
       if(!isCurrent(s))return
       setAuto(false)
+      clearTimeout(s.primeTimer)
+      delete box.dataset.buffering
       box.dataset.ready='error'
       box.textContent='当前浏览器无法播放此格式，请从备份目录打开原件。'
       $('.seek-line')?.remove()
@@ -317,6 +369,21 @@ async function showMovie(s){
       setAuto(false)
     }
   }
+}
+function savePlayerCover(s,video){
+  // A viewed video can seed the persistent cover cache without opening it again.
+  try{
+    const key=cacheKey(s.id)
+    if(!isCurrent(s)||video.readyState<2||videoPosters.has(key))return
+    const c=document.createElement('canvas')
+    const scale=360/Math.max(video.videoWidth,video.videoHeight)
+    c.width=Math.max(1,Math.round(video.videoWidth*scale))
+    c.height=Math.max(1,Math.round(video.videoHeight*scale))
+    c.getContext('2d').drawImage(video,0,0,c.width,c.height)
+    const image=c.toDataURL('image/jpeg',.75).split(',')[1]
+    rememberPoster(key,image)
+    call('collection',{id:s.source.id,index:s.id,action:'saveCover',image}).catch(()=>{})
+  }catch{}
 }
 function playMovie(s,v){
   v.play().catch(()=>{if(isCurrent(s))setAuto(false)})

@@ -183,6 +183,54 @@ class Cache:
             except (OSError,ValueError) as exc:
                 self.warning=str(exc)
 
+    def hits(self, requests):
+        """Resolve a whole viewport in one transaction. Validate each payload."""
+        with self.lock:
+            if not self.config['enabled']:
+                return {}
+            result={}
+            try:
+                with self.connect(self.config) as db:
+                    now=time.time_ns()
+                    touch=[]
+                    for index,keys in requests:
+                        for k in keys:
+                            row=db.execute('select payload,seen from thumb where id=?',(k,)).fetchone()
+                            if not row:
+                                continue
+                            try:
+                                result[index]=self.decode(row[0])
+                            except (ValueError,OSError):
+                                self.warning='预览校验失败，请在预览设置中清理损坏缓存。'
+                                continue
+                            if now-row[1]>60_000_000_000:
+                                touch.append((now,k))
+                            break
+                    db.executemany('update thumb set seen=? where id=?',touch)
+            except (OSError,ValueError) as exc:
+                self.warning=str(exc)
+            return result
+
+    def fill(self, pending, config):
+        """Commit one background batch without evicting the previous checkpoint."""
+        with self.lock:
+            b.check(self.config is config and config['enabled'],'缓存设置已更改。')
+            with self.connect(config) as db:
+                remaining=config['limit']*1024**2-db.execute('select total from usage').fetchone()[0]
+                inserted=0
+                for k,edge,data in pending:
+                    if db.execute('select 1 from thumb where id=?',(k,)).fetchone():
+                        continue
+                    blob=hashlib.sha256(data).digest()+data
+                    if config['encrypted']:
+                        blob=protect(blob)
+                    if len(blob)>remaining:
+                        return inserted,True
+                    db.execute('INSERT INTO thumb VALUES(?,?,?,?,?)',(k,edge,time.time_ns(),len(blob),blob))
+                    inserted+=1
+                    remaining-=len(blob)
+                return inserted,False
+
     def cover(self,k,encoded):
         from PIL import Image
         raw=base64.b64decode(encoded,validate=True)

@@ -244,6 +244,9 @@ function mountGrid(tile,anchor=0){
     if(!frame)frame=requestAnimationFrame(redraw)
     if(!pane.isConnected)return
     const delta=Math.abs(previousY-pane.scrollTop)
+    const now=performance.now()
+    if(delta>=36&&now-(pane.lastScroll||0)<46)pane.rapidUntil=now+42
+    pane.lastScroll=now
     previousY=pane.scrollTop
     if(!group||!rows.length||delta<30)return
     const date=album.items[ids[pane.topTile()]][2].slice(0,10)

@@ -316,7 +316,9 @@ function backDialog(){
   if(frame.library)({library,libRows,libPage,selected}=frame.library)
   if(frame.vault)vaultSelection=null
   if(frame.pc)({pcFolder,pcDrives,comparing}=frame.pc)
+  if(viewerRoot&&$('.lightroom'))leaveViewer()
   $('#dialogBody').replaceChildren(...frame.nodes)
+  if($('#mediaTasks'))mediaJobRefresh().catch(e=>toast(e.message))
   if($('.lightroom'))lightbox(photoIndex)
   if($('#unionGrid,#unionDetail'))loadUnionImages()
   dialogBackLabel()

@@ -133,6 +133,25 @@ dialog:has(.lightroom) [data-act=pickLarge][aria-pressed=true] {color:white;back
 .lightroom #largePhoto img.lens-low {transform:translate(-50%,-50%);object-fit:contain;width:100%;height:100%}
 .lightroom #largePhoto video {position:absolute;inset:0;width:100%;height:100%;max-height:none;object-fit:contain}
 .lightroom .seek-line {margin-inline:15px}
+#largePhoto[data-buffering]::after,#largePhoto[data-region=loading]::after {
+  position:absolute;left:50%;bottom:60px;transform:translateX(-50%);background:#111922d9;
+  color:#fff;padding:6px 12px;border-radius:18px;pointer-events:none;font-size:12px;content:"加载局部细节…"
+}
+#largePhoto[data-buffering]::after {content:"缓冲高清画面…"}
+.job-overview,.job-intro {padding:16px 18px;border-radius:14px;background:var(--tint);margin:14px 0}
+.job-overview progress {display:block;height:9px;width:100%;margin:14px 0;accent-color:var(--brand)}
+.job-overview p,.job-intro p,.job-item p {margin:6px 0 0}
+.job-intro h3 {margin:0 0 8px}
+.job-filters {display:flex;flex-wrap:wrap;gap:6px;margin:12px 0}
+.job-filters button {min-height:32px;font-size:12px;padding:4px 10px}
+.job-filters [aria-pressed=true] {color:white;background:var(--brand)}
+.job-warning {padding:10px 14px;border-radius:10px;background:#fff2d8;color:#794500}
+.job-list {max-height:35dvh;overflow:auto;overscroll-behavior:contain}
+.job-item {display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line);padding:12px 4px}
+.job-item>div {min-width:0;overflow-wrap:anywhere;font-size:13px}
+.job-item>button {flex-shrink:0}
+.job-live::after {content:'';width:7px;height:7px;background:var(--brand);border-radius:50%;display:inline-block;margin-left:3px}
+.job-item .photo-path {font-size:12px;overflow-wrap:anywhere}
 dialog:has(.lightroom) .lens-canvas>.lens-icon {position:absolute;top:50%;transform:translateY(-50%);width:42px;height:42px;border-radius:50%;background:#181e28a6;box-shadow:0 0 0 1px #ffffff23;color:#eef2f9;z-index:2}
 dialog:has(.lightroom) .lens-canvas>.lens-icon:hover {background:#363f50}
 .lightroom [data-act=backPhoto] {left:15px}

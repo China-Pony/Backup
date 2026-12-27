@@ -6,6 +6,12 @@ Back up photos, videos and associated files to a Windows folder. Original bytes 
 
 Press **Ctrl + K** to find a page or tool. In the gallery, hold **Shift** while checking a second thumbnail to select a range. In the viewer, use **← / →** to browse, **P** to toggle selection and **Z** to switch between fit and 100% zoom.
 
+## Gallery tools in v3.12.0
+
+Use **Preview cache** to store encrypted previews on a local SSD. Fill missing previews or video covers in the background. To resume after restarting, use the same size again. Automatic generation after a backup is optional. **Media health** identifies empty, zero-filled, changed, missing or unrecognized items. The deep check also attempts photo and video previews. It does not replace a full integrity check.
+
+Fast scrolling drops stale requests. Large sequential JPEGs and non-interlaced PNGs can display the visible region at higher resolution. The first large UHD video may take a little longer to prepare as the decoder warms up.
+
 ## Quick start
 
 1. Install the per-user setup package or extract the portable ZIP to a writable folder. Check the download against SHA256SUMS.txt. Both builds are unsigned.

@@ -1,4 +1,6 @@
 Pillow==13.0.0
+pyvips==3.2.0
+pyvips-binary==8.18.8
 cryptography==51.0.1
 pi-heif==1.4.0
 rawpy==0.28.0

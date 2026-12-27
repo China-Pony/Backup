@@ -4,7 +4,7 @@
 
 ## 开发环境
 
-- Python 3.12 或 3.13。核心备份使用标准库。预览使用 Pillow、pi-heif 和 rawpy，DNG 由 LibRaw 解码。启动脚本优先使用项目下的 `.venv`，缺少解码器时仍可按原字节备份。
+- Python 3.12 或 3.13。核心备份使用标准库。预览使用 Pillow、pi-heif 和 rawpy，DNG 由 LibRaw 解码。分块预览使用 pyvips 和 pyvips-binary。前者通过源码包安装 Python 绑定，后者提供预编译的 Windows 动态库。启动脚本优先使用项目下的 `.venv`，缺少解码器时仍可按原字节备份。
 - 真机操作需要 [Android SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)。放在项目下的 `platform-tools` 目录，或把 `adb.exe` 加入 PATH。
 - 前端使用 HTML、CSS、JavaScript 和本地 SVG，无构建步骤，无外部 CDN。默认浏览器需支持原生 dialog。
 - Windows x64 源码版可先运行 `python -B build_window.py` 生成 `build/window`。脚本下载固定版本的 WebView2 SDK，校验 SHA-256 后使用系统 .NET Framework 4.x 的 csc.exe 编译。发布构建自动执行此步骤。未编译或缺少 WebView2 运行时会使用浏览器。
@@ -12,7 +12,7 @@
 
 ```powershell
 python.exe -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --only-binary=:all: -r requirements.txt
+.\.venv\Scripts\python.exe -m pip install --only-binary=:all: --no-binary=pyvips -r requirements.txt
 .\.venv\Scripts\python.exe -X utf8 -B -m unittest -v
 .\.venv\Scripts\python.exe -X utf8 -B app.py
 ```
@@ -20,7 +20,7 @@ python.exe -m venv .venv
 Windows x64 打包使用 Python 3.13、Pillow 13.0.0 和 PyInstaller 6.22.3。在干净的虚拟环境内安装依赖后，从项目根目录运行以下命令。分发时请附带项目及运行依赖的许可证和使用说明。
 
 ```powershell
-python -m pip install --only-binary=:all: -r requirements.txt PyInstaller==6.22.3
+python -m pip install --only-binary=:all: --no-binary=pyvips -r requirements.txt PyInstaller==6.22.3
 python -X utf8 -B build_release.py --portable-only
 ```
 

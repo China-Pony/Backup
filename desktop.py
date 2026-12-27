@@ -19,6 +19,7 @@ import insights
 import library_view
 import incremental
 import paged_library
+import media_tasks
 import photo_safety
 import unified
 from types import SimpleNamespace
@@ -212,6 +213,7 @@ class Controller:
         self.stats_rows=None
         self.vision=vision.config(pref.get('vision',{}))
         self.pending_warm=None
+        self.media_tasks=media_tasks.MediaTasks()
         self.cache=previews.Cache(self.settings,pref)
         self.album_db = self.settings.with_name('albums.sqlite3')
         self.album_plan = self.exported = None
@@ -401,6 +403,8 @@ class Controller:
                            automatic=p.get('automatic',False),connected=k==self.connected and self.state['connection']=='online')
                       for k,p in self.profiles.items()]
             return dict(self.state, profiles=profiles,busy=self.busy, job=job, armed=self.armed,
+                        previewCache=self.cache.config['enabled'],
+                        mediaActive=self.media_tasks.mode if self.media_tasks.active() else '',
                         albumDeferred=bool(self.state['album'] and self.reports.get('album',{}).get('deferred')),
                         hasMobileIndex=bool(self.state['album'] and self.reports.get('album',{}).get('mobile')
                                             and not self.reports['album'].get('_newerInventory')),
@@ -655,11 +659,12 @@ class Controller:
                     if self.auto_device:
                         self.trigger_auto()
                 self.trigger_patrol()
-                if self.pending_warm and not self.busy and not self.preview and self.state['storage']:
+                if self.pending_warm and not self.busy and not self.preview and self.state['storage'] and not self.media_tasks.active():
                     location,names=self.pending_warm
                     self.pending_warm=None
                     if location==self.state['locationId'] and self.cache.config['enabled'] and self.cache.config.get('autoWarm'):
-                        self.start(dict(kind='warm',recent=names))
+                        view=self.view_index(b.ROOT,destinations.check(b.ROOT,self.volume))
+                        self.media_tasks.begin(self,view,'warm',names=names)
 
     def trigger_patrol(self):
         days=self.state['patrol']
@@ -1447,7 +1452,10 @@ class Controller:
                     plan.replicate=forward
                 files.run(plan, 'original' if plan.verify_all or plan.partial_scan else self.effective_check(plan.mode))
                 if self.cache.config['enabled'] and self.cache.config.get('autoWarm') and plan.delta:
-                    self.pending_warm=(self.state['locationId'],[r[0] for r in plan.delta])
+                    recent=[r[0] for r in plan.delta]
+                    if self.pending_warm and self.pending_warm[0]==self.state['locationId']:
+                        recent=list(dict.fromkeys(self.pending_warm[1]+recent))
+                    self.pending_warm=(self.state['locationId'],recent)
                 if getattr(plan,'baseline',0):
                     self.record_scan(plan,volume)
                 return
@@ -1609,6 +1617,12 @@ class Controller:
 
     def api(self, data):
         op = data.get('op')
+        if op=='mediaTask':
+            with self.lock:
+                self.check_location(data)
+                return self.media_tasks.api(self,data)
+        if op in ('photo','photoBlob','detailImage','video'):
+            self.media_tasks.foreground()
         if op=='unionView' or (op=='video' and self.state.get('unified') and data.get('id')==self.state.get('unified')):
             with self.lock:
                 self.check_location(data)
@@ -1645,7 +1659,7 @@ class Controller:
                     return dict(size=row['size'])
                 b.check(row['kind']=='照片','请选择照片。')
             if op=='returnPixels':
-                return gallery.detail_image(path)
+                return gallery.detail_image(path,tiles=data.get('tiles') is True,region=data.get('region'))
             return gallery.render(path,data.get('large') is True)
         if op=='relayStatus':
             with self.lock:
@@ -1687,10 +1701,63 @@ class Controller:
             with self.lock:
                 self.check_location(data)
                 b.check(not self.busy,'请等待当前任务结束。')
+                if data.get('action')=='tiles':
+                    self.media_tasks.foreground()
+                    report=self.reports.get('album')
+                    ids=data.get('indices')
+                    b.check(report and report['id']==data.get('id') and isinstance(ids,list)
+                            and len(ids)<=48 and all(type(i) is int and 0<=i<len(report['entries']) for i in ids),
+                            '请刷新当前图库。')
+                    if not self.cache.config['enabled']:
+                        return dict(enabled=False,items={})
+                    destinations.check(b.ROOT,report['_volume'])
+                    requests=[]
+                    for i in dict.fromkeys(ids):
+                        entry=report['entries'][i]
+                        try:
+                            gallery.photo_path(entry)
+                        except (ValueError,OSError):
+                            continue
+                        sizes=(180,360) if data.get('small') is True and report['kinds'][i]=='照片' else (360,)
+                        requests.append((i,[previews.key(report['_scope'],entry,s) for s in sizes]))
+                    return dict(enabled=True,items=self.cache.hits(requests))
+                if data.get('action') in ('clear','save','optimize'):
+                    b.check(not self.media_tasks.active() or self.media_tasks.mode!='warm','请先停止后台预览任务。')
                 if data.get('action')=='coverage':
                     view=self.view_index(b.ROOT,destinations.check(b.ROOT,self.volume))
                     return paged_library.coverage(self.cache,view)
                 return self.cache.settings(data,self.write_settings)
+        if op=='videoPoster':
+            self.media_tasks.foreground()
+            with self.lock:
+                self.check_location(data)
+                report=self.reports.get('album')
+                i=data.get('index')
+                b.check(not self.busy and not self.exiting and report and report['id']==data.get('id')
+                        and type(i) is int and 0<=i<len(report['entries']) and report['kinds'][i]=='视频',
+                        '请重新选择当前图库中的视频。')
+                root=b.ROOT
+                destinations.check(root,report['_volume'])
+                entry=report['entries'][i]
+                path=gallery.photo_path(entry)
+                identity=files.fingerprint(path,identity=True)
+                k=previews.key(report['_scope'],entry,360)
+                config=self.cache.config
+            cached=self.cache.get(k)
+            if cached:
+                return dict(data=cached)
+            try:
+                payload=paged_library.video_frame(path,quick=True)
+            except Exception:
+                # Browser fallback for containers unsupported by local decoders.
+                return dict(data=None)
+            with self.lock:
+                b.check(not self.busy and root==b.ROOT and report is self.reports.get('album')
+                        and files.fingerprint(gallery.photo_path(entry),identity=True)==identity,
+                        '视频已经变化，请刷新。')
+                destinations.check(root,report['_volume'])
+            self.cache.put(k,360,payload,config)
+            return dict(data=base64.b64encode(payload).decode('ascii'))
         if op=='collection':
             with self.lock:
                 self.check_location(data)
@@ -1828,7 +1895,7 @@ class Controller:
                     return dict(size=entry[1])
                 b.check(report['kinds'][index]=='照片','请选择照片。')
             if op=='detailImage':
-                return gallery.detail_image(path)
+                return gallery.detail_image(path,tiles=data.get('tiles') is True,region=data.get('region'))
             if op=='exif':
                 return gallery.details(path)
             edge=1920 if data.get('large') is True else 180 if data.get('small') is True else 360

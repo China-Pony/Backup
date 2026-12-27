@@ -199,11 +199,60 @@ async function previewCollection(){
 function enableZoom(box,index,img){
   let scale=1,x=0,y=0,drag=null,full=false,loading=false
   const caption=$('#zoomLevel')
-  const limit=()=>Math.max(32,img.naturalWidth/box.clientWidth,img.naturalHeight/box.clientHeight)
+  const source=album.id
+  let native=null,patch=null,regionTimer,generation=0,inflight=false,pending=null
+  const dims=()=>native||{width:img.naturalWidth,height:img.naturalHeight}
+  const limit=()=>Math.max(32,dims().width/box.clientWidth,dims().height/box.clientHeight)
+  // Never queue every pointer movement. While one crop is being decoded only
+  // retain the latest viewport, and immediately invalidate superseded pixels.
+  const requestPatch=async()=>{
+    if(!pending||inflight||!box.isConnected)return
+    const {id,rect,fit}=pending
+    pending=null
+    inflight=true
+    try{
+      const data=await call('detailImage',{id:source,index,region:rect})
+      if(!box.isConnected||id!==generation)return
+      const tile=jpeg(data)
+      tile.alt=''
+      tile.className='native-patch'
+      await tile.decode()
+      if(!box.isConnected||id!==generation)return
+      const [left,top,width,height]=rect
+      tile.style.width=width*fit+'px'
+      tile.style.height=height*fit+'px'
+      tile.style.transform='translate('+(x+(left-native.width/2)*fit)+'px,'+(y+(top-native.height/2)*fit)+'px)'
+      patch=tile
+      box.append(tile)
+      box.dataset.region='ready'
+    }catch(e){
+      if(id===generation&&box.isConnected){box.dataset.region='error';toast(e.message)}
+    }finally{inflight=false;requestPatch()}
+  }
+  const schedulePatch=fit=>{
+    generation++
+    clearTimeout(regionTimer)
+    pending=null
+    patch?.remove()
+    delete box.dataset.region
+    if(scale<=1)return
+    const w=box.clientWidth/2,h=box.clientHeight/2
+    const left=Math.max(0,Math.floor(native.width/2-(w+x)/fit))
+    const top=Math.max(0,Math.floor(native.height/2-(h+y)/fit))
+    const right=Math.min(native.width,Math.ceil(native.width/2+(w-x)/fit))
+    const bottom=Math.min(native.height,Math.ceil(native.height/2+(h-y)/fit))
+    if(right<=left||bottom<=top)return
+    box.dataset.region='loading'
+    regionTimer=setTimeout(()=>{
+      pending={id:generation,rect:[left,top,right-left,bottom-top],fit}
+      requestPatch()
+    },110)
+  }
   const clamp=(v,limit)=>Math.max(-limit,Math.min(limit,v))
   const draw=()=>{
-    const fit=Math.min(box.clientWidth/img.naturalWidth,box.clientHeight/img.naturalHeight,1)
-    const w=img.naturalWidth*fit*scale,h=img.naturalHeight*fit*scale
+    const {width,height}=dims()
+    const fit=Math.min(box.clientWidth/width,box.clientHeight/height,1)
+    const w=width*fit*scale,h=height*fit*scale
     x=clamp(x,Math.max(0,(w-box.clientWidth)/2))
     y=clamp(y,Math.max(0,(h-box.clientHeight)/2))
     img.style.width=w+'px'
@@ -211,12 +260,13 @@ function enableZoom(box,index,img){
     img.style.transform=`translate(calc(-50% + ${x}px),calc(-50% + ${y}px))`
     caption.textContent=loading?'加载高清…':full?Math.round(fit*scale*100)+'%':scale.toFixed(1)+'×'
     box.classList.toggle('enlarged',scale>1)
+    if(native)schedulePatch(fit*scale)
   }
   const resize=new ResizeObserver(()=>{
     if(!box.isConnected) return resize.disconnect()
     draw()
   })
-  box.disconnectZoom=()=>resize.disconnect()
+  box.disconnectZoom=()=>{resize.disconnect();clearTimeout(regionTimer);generation++;pending=null}
   resize.observe(box)
   const detail=async()=>{
     if(full||loading) return
@@ -224,8 +274,13 @@ function enableZoom(box,index,img){
     $('#zoomNative').disabled=true
     draw()
     try {
-      const blob=await call('detailImage',{id:album.id,index})
+      const blob=await call('detailImage',{id:source,index,tiles:true})
       if(!box.isConnected) return
+      if(blob.type.startsWith('application/json')){
+        native=JSON.parse(await blob.text())
+        full=true
+        return
+      }
       const next=new Image()
       next.alt=img.alt
       next.draggable=false
@@ -277,7 +332,7 @@ function enableZoom(box,index,img){
   $('#zoomFit').onclick=()=>zoom(1)
   $('#zoomNative').onclick=async()=>{
     await detail()
-    if(full&&box.isConnected) zoom(Math.max(img.naturalWidth/box.clientWidth,img.naturalHeight/box.clientHeight))
+    if(full&&box.isConnected) zoom(Math.max(dims().width/box.clientWidth,dims().height/box.clientHeight))
   }
   for(const control of document.querySelectorAll('.zoom-tools button')) control.disabled=false
   img.draggable=false

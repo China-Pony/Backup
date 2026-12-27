@@ -103,8 +103,13 @@ class Handler(BaseHTTPRequestHandler):
             stream.seek(start)
             try:
                 self.connection.settimeout(30)
+                # Reduce small alternating reads on a hard drive for long 4K
+                # recordings. Keep cancellation, short ranges and seeks bounded.
+                chunk=1024*1024 if size>=512*1024**2 else 262144
                 while start<stop:
-                    block=stream.read(min(stop-start,262144))
+                    if start and start%chunk==0 and hasattr(self.server.controller,'media_tasks'):
+                        self.server.controller.media_tasks.foreground()
+                    block=stream.read(min(stop-start,chunk))
                     if not block:
                         break
                     self.wfile.write(block)
@@ -272,9 +277,14 @@ def self_test():
                      'Microsoft.Web.WebView2.WinForms.dll'):
             if not (folder/name).is_file():
                 raise RuntimeError('Missing window dependency: '+name)
+        import large_image
         import paged_library
         from sample_video import make_clip
         with tempfile.TemporaryDirectory() as tmp:
+            tile=Path(tmp)/'tile.png'
+            Image.new('RGB',(40,60)).save(tile)
+            with Image.open(io.BytesIO(large_image.render(tile,20,[0,0,20,20])[0])) as check:
+                check.verify()
             clip=Path(tmp)/'test.webm'
             clip.write_bytes(make_clip())
             with Image.open(io.BytesIO(paged_library.video_frame(clip))) as thumbnail:
