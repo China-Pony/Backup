@@ -7,6 +7,7 @@ import backup as b
 import incremental as inc
 import paged_library
 import photo_safety
+import unified
 from types import SimpleNamespace
 
 
@@ -38,6 +39,16 @@ def run(n):
         assert len(measure('first page',lambda:query({}))['items'])==60
         assert len(measure('warm page',lambda:query({'offset':120}))['items'])==60
         assert measure('search',lambda:query({'term':'IMG_1234.jpg'}))['page']['total']==1
+        with unified.database(SimpleNamespace(settings=Path(tmp)/'settings.json')) as db:
+            for member in ('A','B'):
+                assert measure('import '+member,lambda:unified.index_rows(db,member,state))==n
+            measure('regroup',lambda:unified.regroup(db))
+            r=measure('unified page',lambda:unified.page(db,{}))
+            assert r['total']==n and r['rows'][0]['locations']==2
+            assert measure('100 sequential pages',lambda:sum(len(unified.page(db,{'offset':i*36})['rows'])
+                                                            for i in range(100)))==3600
+            assert measure('unique',lambda:unified.page(db,{'filter':'only'}))['total']==0
+            assert measure('cross search',lambda:unified.page(db,{'term':'IMG_1234.jpg'}))['total']==1
 
 
 if __name__=='__main__':

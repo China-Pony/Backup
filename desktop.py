@@ -20,6 +20,8 @@ import library_view
 import incremental
 import paged_library
 import photo_safety
+import unified
+from types import SimpleNamespace
 import gallery
 import studio
 import previews
@@ -709,7 +711,7 @@ class Controller:
         kind = params.get('kind')
         b.check(kind in ('refresh','scan','backup','verify','restore','test','install',
                          'audit','repair','omissions','duplicates','auto','compare','migrate','replica','relayRetry',
-                         'returnScan','returnPlan','returnWrite','versions','recoverVersions','purge','stats','space','album','mobile','warm','drill','aiRun','aiDownload','exportAlbum','rescue','applyRescue','ruleTest','vaultSave','vaultRestore','vaultCheck'), '无效任务。')
+                         'returnScan','returnPlan','returnWrite','versions','recoverVersions','purge','stats','space','album','mobile','warm','drill','unified','unionExport','aiRun','aiDownload','exportAlbum','rescue','applyRescue','ruleTest','vaultSave','vaultRestore','vaultCheck'), '无效任务。')
         with self.lock:
             b.check(not self.exiting and not self.busy, '请等待当前任务结束。')
             self.check_location(params)
@@ -1120,6 +1122,10 @@ class Controller:
                 self.exported=(folder,plan['volume'])
                 self.album_plan=None
             return f"已导出并校验 {plan['count']} 个原件，保存到 {folder}"
+        if kind=='unified':
+            return unified.refresh(self)
+        if kind=='unionExport':
+            return unified.export(self,params)
         if kind=='drill':
             return photo_safety.drill(self,params)
         if kind=='warm':
@@ -1505,6 +1511,9 @@ class Controller:
 
     def video_file(self,album,index):
         with self.lock:
+            if album and album==self.state.get('unified'):
+                b.check(not self.busy,'请等待任务结束。')
+                return unified.request(self,dict(action='video',id=album,rid=index)).open('rb')
             self.api(dict(op='video',id=album,index=index))
             if self.return_scan and album==self.return_scan['id']:
                 return handback.original(handback.entry(self.return_scan,index)).open('rb')
@@ -1596,6 +1605,20 @@ class Controller:
 
     def api(self, data):
         op = data.get('op')
+        if op=='unionView' or (op=='video' and self.state.get('unified') and data.get('id')==self.state.get('unified')):
+            with self.lock:
+                self.check_location(data)
+                b.check(not self.busy,'请等待任务结束。')
+                if op=='video':
+                    path=unified.request(self,dict(action='video',id=data['id'],rid=data['index']))
+                    return dict(size=path.stat().st_size)
+                b.check(data.get('action') in ('image','page','detail'),'未知图库操作。')
+                if data.get('action')=='image':
+                    c=SimpleNamespace(settings=self.settings,cache=self.cache,state=dict(self.state),
+                                      union_view=getattr(self,'union_view',None))
+                else:
+                    return unified.request(self,data)
+            return unified.request(c,data)
         if op in ('returnData','returnImage','returnPixels') or (
                 op=='video' and self.return_scan and data.get('id')==self.return_scan['id']):
             with self.lock:
@@ -1628,6 +1651,9 @@ class Controller:
             with self.lock:
                 self.check_location(data)
                 b.check(not self.busy,'请等待任务结束。')
+                if data.get('action') in ('register','forget'):
+                    self.union_view=None
+                    self.update(unified=None)
                 return replicas.panel(self,data)
         if op=='mobileChanges':
             with self.lock:

@@ -181,7 +181,11 @@ function showDialog(heading, body, from='') {
   $('#dialog-title').tabIndex=-1
   $('#dialog-title').focus({preventScroll:true})
 }
-const close = () => {dialogTrail=[]; $('dialog').close()}
+const close = () => {
+  for(const video of document.querySelectorAll('#unionDetail video'))video.pause()
+  dialogTrail=[]
+  $('dialog').close()
+}
 const restoreIntro='核对电脑备份中在原路径找不到的文件，选定后再写回原手机。'
 function openMenu(open) {
   $('aside').classList.toggle('expanded',open)
@@ -803,7 +807,7 @@ function rescueTool(){
 }
 function libraryTools(multiDisk=false) {
   return `<section class="panel"><h2>${multiDisk?'多盘同步与副本':'副本与历史版本'}</h2>
-  ${multiDisk?`${toolRow('drive','多盘同步中心','管理备份组，复用已校验的副本记录。',button('replicaOpen','管理副本','primary','',disabled()))}
+  ${multiDisk?`${toolRow('drive','多盘同步中心','管理备份组，复用已校验的副本记录。',button('replicaOpen','管理副本','primary','',disabled())+button('unionOpen','统一图库','secondary','',disabled()))}
   ${toolRow('clock','分发队列','查看离线目标，使用暂存或来源补齐。',button('replicaQueue','查看队列','secondary','',disabled()))}`:''}
   ${toolRow('shield','加密副本','使用独立密码增量加密当前备份，核验或恢复到新目录。',button('vaultPanel','管理加密副本','secondary','',disabled()))}
   ${multiDisk?'':rescueTool()}
@@ -1204,7 +1208,7 @@ function preferences() {
     <p>备份完成、USB 中断、任务失败或检测到磁盘风险时提醒。Windows 通知设置可能影响显示。开启并保存后会发送测试通知。</p>
     <div class="actions">${button('close','取消')}${button('savePrefs','保存设置','primary')}</div>`)
 }
-const taskNames={drill:'恢复演练',warm:'生成预览',returnScan:'检查手机缺失项',returnPlan:'预检恢复清单',returnWrite:'恢复到手机',relayRetry:'补齐副本',replica:'多盘同步',mobile:'手机相册',aiRun:'本地分析',aiDownload:'下载模型',exportAlbum:'导出相册',vaultSave:'加密快照',vaultCheck:'加密核验',vaultRestore:'解密另存',ruleTest:'规则预览',rescue:'恢复核验',applyRescue:'灾难恢复',backup:'手动备份',auto:'自动备份',scan:'扫描',space:'空间检查',stats:'统计',album:'相册',power:'关机',alert:'通知',health:'硬盘健康',refresh:'刷新',test:'测速',repair:'修复',audit:'完整性检查',verify:'校验',restore:'恢复',migrate:'复制迁移',compare:'比较',duplicates:'重复检查',omissions:'遗漏检查',versions:'历史版本',purge:'清理回收区',recoverVersions:'恢复版本',install:'安装工具'}
+const taskNames={unified:'统一图库',unionExport:'另存版本',drill:'恢复演练',warm:'生成预览',returnScan:'检查手机缺失项',returnPlan:'预检恢复清单',returnWrite:'恢复到手机',relayRetry:'补齐副本',replica:'多盘同步',mobile:'手机相册',aiRun:'本地分析',aiDownload:'下载模型',exportAlbum:'导出相册',vaultSave:'加密快照',vaultCheck:'加密核验',vaultRestore:'解密另存',ruleTest:'规则预览',rescue:'恢复核验',applyRescue:'灾难恢复',backup:'手动备份',auto:'自动备份',scan:'扫描',space:'空间检查',stats:'统计',album:'相册',power:'关机',alert:'通知',health:'硬盘健康',refresh:'刷新',test:'测速',repair:'修复',audit:'完整性检查',verify:'校验',restore:'恢复',migrate:'复制迁移',compare:'比较',duplicates:'重复检查',omissions:'遗漏检查',versions:'历史版本',purge:'清理回收区',recoverVersions:'恢复版本',install:'安装工具'}
 async function taskHistory() {
   reportData=await call('tasks')
   const labels={success:'完成',error:'失败',stopped:'已取消',warning:'警告',info:'提示'}
@@ -1555,8 +1559,8 @@ async function openDestination(copy=false) {
   comparing=copy
   pcDrives = []
   pcFolder = null
-  showDialog(copy==='collection'?'选择相册导出位置':copy==='space'?'选择第二份备份':copy?'选择副本或迁移目标':'选择电脑备份位置', `<div id="pcPicker">
-    ${copy==='collection'?`<p class="sub">选择父文件夹，导出时会新建「${esc(currentCollection().title)}」文件夹。</p>
+  showDialog(copy==='union'?'另存所有不同版本':copy==='collection'?'选择相册导出位置':copy==='space'?'选择第二份备份':copy?'选择副本或迁移目标':'选择电脑备份位置', `<div id="pcPicker">
+    ${copy==='union'?'<p>请在备份库外选择已有文件夹。确认后，每种内容将校验并复制一份到新的「版本对比」子目录。原件与相册均保留。</p>':copy==='collection'?`<p class="sub">选择父文件夹，导出时会新建「${esc(currentCollection().title)}」文件夹。</p>
       <label class="label"><input id="collectionTree" type="checkbox">保留手机目录结构</label><label class="label"><input type="checkbox" id="withCompanions">同时导出同目录的配套文件与连拍组（请核对预览）</label>`:copy==='space'?'<p>选择另一块物理硬盘上包含「当前备份」和索引的文件夹。只读取，不切换位置。</p>':copy?`<p class="sub">源位置 · ${esc(state.destination)}。请选择独立的目标文件夹。</p>`:''}
     <div class="between"><b>本地、移动硬盘和已映射 NAS</b>${button('driveRefresh', '刷新磁盘', 'link', 'refresh')}</div>
     <div id="drives">正在检测磁盘…</div>
@@ -1564,9 +1568,9 @@ async function openDestination(copy=false) {
       <input id="pcPath" aria-label="备份文件夹完整路径" autocomplete="off" spellcheck="false" placeholder="输入或粘贴完整路径">
       ${button('pcGo', '查看', 'secondary')}</div>
     ${suggestedFolder()}<div id="pcContents"></div>
-    <div class="actions">${button('close', '取消')}${button('pcSave', copy==='collection'?'预览导出':copy==='space'?'核对两块硬盘':copy?'比较两处备份':'使用此位置', 'primary', 'check', 'disabled')}</div>
-  </div>`,'[data-act=wizard],#spaceDays')
-  $('#pcPath').value = copy==='collection' ? state.destination.replace(/([\\/])[^\\/]+[\\/]?$/,'$1') : state.destination
+    <div class="actions">${button('close', '取消')}${button('pcSave', copy==='union'?'确认校验并另存':copy==='collection'?'预览导出':copy==='space'?'核对两块硬盘':copy?'比较两处备份':'使用此位置', 'primary', 'check', 'disabled')}</div>
+  </div>`,'[data-act=wizard],#spaceDays,#unionDetail')
+  $('#pcPath').value = ['collection','union'].includes(copy) ? state.destination.replace(/([\\/])[^\\/]+[\\/]?$/,'$1') : state.destination
   await refreshDrives()
 }
 async function refreshDrives() {
@@ -1624,14 +1628,19 @@ async function pcBrowse(path) {
       `<div class="folderRow"><button data-act="pcChild" data-i="${i}">${icon('folder')}<span class="grow">${esc(name)}</span>${icon('more')}</button></div>`).join('') ||
       '<p class="sub">没有可浏览的子文件夹</p>'}</div>
     ${info.notice ? `<p class="alert error">${esc(info.notice)}</p>` : ''}
-    ${comparing==='collection'?`<section class="pc-summary"><b>${esc(info.path)}</b><p>${diskFree(info)} 可用</p></section>`:info.error ? `<p class="alert error">${esc(info.error)}</p>` : `<section class="pc-summary">
+    ${['union','collection'].includes(comparing)?`<section class="pc-summary"><b>${esc(info.path)}</b><p>${diskFree(info)} 可用</p></section>`:info.error ? `<p class="alert error">${esc(info.error)}</p>` : `<section class="pc-summary">
       <strong>${summary}</strong><p class="sub">${esc(info.drive)} 可用 ${diskFree(info)}</p>
       <p class="sub">原图将保存到 ${esc(pcJoin(info.path, '当前备份'))}</p>
     </section>`}
-    <p class="sub">${comparing==='collection'?'请在备份库外选择位置。已有文件夹会保留，新文件夹自动加序号。':comparing==='space'?'需选择已建立原图索引的备份目录。':comparing?'比较不会写入文件。若上次迁移中断，请选择同一目标重新比较。':'回收区与当前备份同级。切换位置不会搬移原有文件，备份前请重新扫描手机。'}</p>`
+    <p class="sub">${comparing==='union'?'若某版本离线或校验失败，将停止并保留已完成的副本。':comparing==='collection'?'请在备份库外选择位置。已有文件夹会保留，新文件夹自动加序号。':comparing==='space'?'需选择已建立原图索引的备份目录。':comparing?'比较不会写入文件。若上次迁移中断，请选择同一目标重新比较。':'回收区与当前备份同级。切换位置不会搬移原有文件，备份前请重新扫描手机。'}</p>`
 }
 async function saveDestination() {
   if (!pcFolder || (!comparing && pcFolder.error) || $('#pcPath').value !== pcFolder.path) return
+  if (comparing==='union'){
+    const data={id:unionData.id,rid:unionRid,path:pcFolder.path,volume:pcFolder.volume,confirm:true}
+    close()
+    return start('unionExport',data)
+  }
   if (comparing==='collection') return previewCollection()
   if (comparing) {
     if (comparing==='space') return reportFromDialog('space',spacePanel,{days:spaceDays,path:pcFolder.path,volume:pcFolder.volume})
@@ -1761,6 +1770,7 @@ function updateSelection() {
   for (const el of document.querySelectorAll('[data-act=libRecover],[data-act=libDelete]')) el.disabled=!selected.size
 }
 async function handle(act, i) {
+  if(act.startsWith('union'))return unionAction(act,i)
   if(['pageStart','pageApply','pageFull','pagePrev','pageNext','pageOpen','pageJump'].includes(act))return sliceAction(act,i)
   if(['cacheOptimize','cacheCoverage','cacheWarm'].includes(act))return previewHandle(act,i)
   if(act==='jumpTo') return jumpTo(i)

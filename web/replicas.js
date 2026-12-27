@@ -171,6 +171,7 @@ async function replicaAction(act,i){
   }
   const d=replicaData=await call('replica',data)
   showDialog('多盘同步中心',`<div class="sync-source">${box('drive')}<div class="grow"><small>当前来源</small><h3 class="photo-path">${esc(d.source)}</h3></div></div>
+    <div class="actions">${button('unionOpen','浏览统一图库')}</div>
     <div class="sync-tabs" role="group" aria-label="${uiLabel('操作类型','Operation')}">
       ${['原图同步','安全巡检','相册整理'].map((label,n)=>button('replicaTab',label,'',['layers','shield','photo'][n],
         `data-i="${n}" aria-controls="syncGroup${n}"`)).join('')}
@@ -250,4 +251,107 @@ async function guardAction(act,index){
     ${button('guardSave','保存目标','primary','','data-i="'+index+'"')}${button('guardDrill','临时另存并核验','secondary','','data-i="'+index+'"')}
     ${button('dialogUp','返回预览','link')}</div>
     <details><summary>SHA-256</summary><p class="photo-path">${esc(r.sha)}</p></details>`, '#largePhoto,#sliceImage')
+}
+
+let unionData,unionRid,unionSeq=0
+async function drawUnion(opts={}){
+  const seq=++unionSeq
+  const r=await call('unionView',{action:'page',id:state.unified,...opts})
+  if(seq!==unionSeq||state.unified!==r.id||(opts.id&&!$('#unionGrid')))return
+  unionData=r
+  const disks=[['','全部位置'],...r.drives.map(d=>[esc(d.id),esc(d.path)])]
+  const modes=[['all','全部内容'],['only','仅一个位置有'],['duplicate','多条路径'],['conflict','同路径冲突']]
+  const count=r.drives.filter(d=>d.online).length
+  showDialog('统一图库',`<div id="unionGrid">
+    <details class="union-info"><summary>${count} / ${r.drives.length} 个位置在线 · 查看收录时间</summary>
+      ${r.drives.map(d=>`<p>${d.online?'在线':'离线或待核对'} · ${esc(d.path)}<br>${num(d.items)} 条路径 · ${esc(d.seen||'尚未收录')}</p>`).join('')}
+    </details>
+    <p class="sub">按内容合并，点开查看所有路径。位置数含离线记录，不代表已校验的独立硬盘数。</p>
+    <div class="union-find">
+      <input id="unionQuery" maxlength="256" value="${esc(opts.term||'')}" placeholder="搜索所有原始路径或文件名">
+      ${selectList('unionDisk','备份位置',disks,opts.disk||'')}
+      ${selectList('unionFilter','内容类型',modes,opts.filter||'all')}
+      ${button('unionFind','筛选','primary')}${button('unionRefresh','刷新索引')}
+    </div>
+    <div class="actions"><b>${num(r.total)} 项 · ${r.total?1+Math.floor(r.offset/r.limit):0} / ${Math.ceil(r.total/r.limit)} 页</b>
+      ${button('unionPrev','上一页','secondary','',r.offset?'':'disabled')}
+      ${button('unionNext','下一页','secondary','',r.offset+r.limit<r.total?'':'disabled')}</div>
+    <div class="union-grid">${r.rows.map(a=>`<button class="union-tile" data-act="unionDetail" data-i="${a.rid}" title="${esc(a.name)}">
+      <span class="union-image" data-union="${a.rid}">${a.kind}</span>
+      <b>${esc(a.name.split('/').pop())}</b><small>${a.locations} 个位置 · ${num(a.paths)} 条路径</small>
+      ${a.conflict?'<strong>同路径有不同版本</strong>':''}</button>`).join('')||'<p>暂无匹配内容。可调整筛选条件，或连接登记过的硬盘后刷新。</p>'}</div></div>`)
+  $('#unionQuery').addEventListener('keydown',e=>{if(e.key==='Enter')$('[data-act=unionFind]').click()})
+  loadUnionImages()
+}
+function loadUnionImages(){
+  const id=unionData.id
+  const queue=[...document.querySelectorAll('[data-union]:not([data-loaded])')]
+  async function worker(){
+    while(queue.length){
+      const el=queue.shift()
+      if(!el.isConnected||id!==unionData.id)return
+      if(el.dataset.loaded)continue
+      el.dataset.loaded='1'
+      try{
+        const r=await call('unionView',{id,action:'image',rid:+el.dataset.union,large:!!el.closest('#unionDetail')})
+        const img=jpeg(r.data)
+        img.alt=r.cached?'已缓存的预览':'原件预览'
+        el.replaceChildren(img)
+        el.title=img.alt
+        const note=el.parentElement.querySelector('.union-caption')
+        if(note)note.textContent=img.alt+' · '+r.edge+' px 档'
+      }catch{el.textContent='暂无可用预览'}
+    }
+  }
+  worker()
+  worker()
+}
+async function unionAction(act,i){
+  if(act==='unionOpen'||act==='unionRefresh'){
+    const report=$('dialog').open&&act==='unionOpen'?reportFromDialog:runReport
+    if(act==='unionRefresh')close()
+    return report('unified',()=>drawUnion(),{})
+  }
+  const id=unionData.id
+  if(act==='unionExport')return openDestination('union')
+  if(act==='unionVideo'){
+    const frame=$('#unionPlay'+i)
+    const r=await call('video',{id,index:i})
+    if(!frame.isConnected)return
+    const video=document.createElement('video')
+    video.controls=true
+    video.src=r.url
+    frame.replaceChildren(video)
+    return video.play()
+  }
+  if(act==='unionDetail'){
+    const r=await call('unionView',{id,action:'detail',rid:i})
+    if(!$('#unionGrid')||id!==unionData.id)return
+    unionRid=i
+    const groups=new Map()
+    for(const a of r.rows){
+      if(!groups.has(a.sha))groups.set(a.sha,[])
+      groups.get(a.sha).push(a)
+    }
+    const drives=new Map(unionData.drives.map(d=>[d.id,d]))
+    showDialog('原件位置与版本对比',`<div id="unionDetail">
+      <p>${groups.size} 种内容 · ${num(r.rows.length)} 条记录。显示相同内容的所有路径，以及同一手机在这些路径上的其他版本。离线位置以最近一次收录为准。</p>
+      <div class="union-versions">${[...groups.values()].map((copies,j)=>{
+        const a=copies[0]
+        return `<article><b>版本 ${j+1} · ${size(a.bytes)}</b>
+        <div class="union-image" data-union="${a.rid}">正在读取预览…</div><small class="union-caption"></small>
+        ${a.kind==='视频'?`<div id="unionPlay${a.rid}">${button('unionVideo','播放在线原件','secondary','',`data-i="${a.rid}"`)}</div>`:''}
+        <details><summary>SHA-256 · ${esc(a.sha.slice(0,10))}…</summary>${esc(a.sha)}</details>
+        ${copies.map(row=>{
+          const d=drives.get(row.member)
+          return `<p>${d.online?'在线':'离线或待核对'} · ${esc(d.path)}<br><b>${esc(row.name)}</b><br>${esc(new Date(row.stamp*1000).toLocaleString())}</p>`
+        }).join('')}</article>`
+      }).join('')}</div>
+      <div class="actions">${button('dialogUp','返回统一图库')}${button('unionExport',`校验并另存 ${groups.size} 个版本…`,'primary')}</div>
+    </div>`,'#unionGrid')
+    loadUnionImages()
+    return
+  }
+  const offset=act==='unionFind'?0:unionData.offset+(act==='unionPrev'?-1:1)*unionData.limit
+  return drawUnion({id,term:$('#unionQuery').value,disk:$('#unionDisk').value,filter:$('#unionFilter').value,offset})
 }

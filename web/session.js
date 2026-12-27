@@ -299,6 +299,7 @@ function dialogBackLabel(){
   el.setAttribute('aria-label',el.title)
 }
 function backDialog(){
+  for(const video of document.querySelectorAll('#unionDetail video'))video.pause()
   const frame=dialogTrail.pop()
   if(!frame)return close()
   if(frame.view!==view||frame.location!==state.locationId||
@@ -316,6 +317,7 @@ function backDialog(){
   if(frame.vault)vaultSelection=null
   if(frame.pc)({pcFolder,pcDrives,comparing}=frame.pc)
   $('#dialogBody').replaceChildren(...frame.nodes)
+  if($('#unionGrid,#unionDetail'))loadUnionImages()
   dialogBackLabel()
   $('dialog').scrollTop=frame.top
   for(const [el,top,left] of frame.scroll){el.scrollTop=top;el.scrollLeft=left}

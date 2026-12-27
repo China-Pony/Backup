@@ -1187,3 +1187,21 @@ html:lang(en) .mode-option {font-size:13px;overflow-wrap:anywhere}
 #pageSlice{grid-template-columns:repeat(auto-fill,minmax(min(158px,100%),1fr))}
 #sliceForm input,#sliceForm select{max-width:100%;min-width:0}
 #slicePage{width:6em}
+
+/* Multi-drive library */
+.union-grid,.union-versions {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(150px,100%),1fr));gap:12px;margin:16px 0}
+.union-versions {grid-template-columns:repeat(auto-fit,minmax(min(280px,100%),1fr))}
+.union-tile,.union-versions article {display:block;background:var(--surface);border:1px solid var(--line);border-radius:12px;min-width:0;text-align:left;padding:10px;overflow-wrap:anywhere;color:var(--ink);white-space:normal}
+.union-tile:hover {border-color:var(--violet);background:var(--lilac)}
+.union-tile b,.union-tile small,.union-tile strong {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.union-tile strong {color:var(--accent);font-size:12px}
+.union-image {display:grid;place-items:center;background:var(--soft);color:var(--muted);aspect-ratio:4/3;border-radius:8px;margin-bottom:7px;overflow:hidden;font-size:13px}
+.union-image img {width:100%;height:100%;object-fit:cover;min-width:0;min-height:0}
+.union-versions .union-image {margin-top:8px}
+.union-versions img {object-fit:contain}
+.union-versions video {width:100%}
+.union-versions p {border-top:1px solid var(--line);padding-top:10px}
+.union-find {display:flex;flex-wrap:wrap;gap:8px}
+.union-find select,.union-find input {min-width:0;max-width:100%;flex:1 1 130px}
+.union-info {background:var(--soft);padding:12px;border-radius:10px;overflow-wrap:anywhere}
+.union-info summary,.union-versions summary {cursor:pointer}

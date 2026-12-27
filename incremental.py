@@ -9,6 +9,7 @@ import subprocess
 from contextlib import closing
 import backup as b
 import folder_store as fs
+import destinations as ds
 import mobile_index as mobile
 import policies
 
@@ -20,11 +21,19 @@ def scope(settings,volume,device,state):
     return settings.parent/'scan-v1'/(token+'.sqlite3')
 
 
+def guard_database(path,home):
+    ds.check(home)
+    b.check(not home.is_relative_to(b.ROOT) and
+            not any((parent/marker).exists() for parent in (home,*home.parents)
+                    for marker in (fs.INDEX,fs.JOURNAL,'.replica-id.json','vault-v1')),
+            '索引目录与备份重叠。')
+    for suffix in ('','-journal','-wal','-shm'):
+        file=fs.safe(path.relative_to(home).as_posix()+suffix,home)
+        b.check(not file.exists() or file.is_file() and file.stat().st_nlink==1,'索引文件路径异常。')
+
+
 def validate(path):
-    home=path.parent.parent
-    fs.safe('scan-v1/'+path.name,home)
-    b.check(not home.resolve().is_relative_to(b.ROOT.resolve()),'索引目录与备份重叠。')
-    b.check(not path.exists() or path.stat().st_nlink==1,'索引不能是硬链接。')
+    guard_database(path,path.parent.parent)
 
 
 def record(path,state,stamp,previous=None,changed=None):
