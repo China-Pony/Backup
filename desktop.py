@@ -1795,7 +1795,7 @@ class Controller:
                 self.check_location(data)
                 b.check(not self.busy,'请等待当前任务结束。')
                 return dict(rows=disaster.history(disaster.root_of(data['root'])))
-        if op in ('tasks','preferences','cancelPower','photo','exif','video','detailImage'):
+        if op in ('tasks','preferences','cancelPower','photo','photoBlob','exif','video','detailImage'):
             with self.lock:
                 self.check_location(data)
                 if op=='tasks':
@@ -1834,12 +1834,15 @@ class Controller:
             edge=1920 if data.get('large') is True else 180 if data.get('small') is True else 360
             k=previews.key(report.get('_scope',''),entry,edge)
             config=self.cache.config
-            cached=self.cache.get(k)
+            binary=op=='photoBlob'
+            cached=self.cache.get(k,binary=binary)
             if cached:
-                return dict(data=cached,cached=True)
-            result=gallery.render(path,edge==1920,edge==180)
-            self.cache.put(k,edge,base64.b64decode(result['data']),config)
-            return result
+                return (cached,'image/jpeg') if binary else dict(data=cached,cached=True)
+            raw=gallery.render_bytes(path,edge==1920,edge==180)
+            self.cache.put(k,edge,raw,config)
+            if binary:
+                return raw,'image/jpeg'
+            return dict(data=base64.b64encode(raw).decode('ascii'))
         if op=='picture':
             with self.lock:
                 self.check_location(data)

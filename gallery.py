@@ -216,17 +216,26 @@ def scan(cache, dates=False, videos=False, similar=False, prior_rows=None, *, vi
 
 
 def render(path, large, small=False):
+    return dict(data=base64.b64encode(render_bytes(path, large, small)).decode('ascii'))
+
+
+def render_bytes(path, large, small=False):
     with decoders:
         b.check(Image is not None, '本机缺少 Pillow，无法显示缩略图。')
         try:
             with open_pixels(path) as im:
                 b.check(im.width * im.height <= 85000000,'照片尺寸过大。')
                 edge = 1920 if large else 180 if small else 360
+                # Let libjpeg downsample during decode. Ask for the scaled aspect
+                # ratio so portrait photos are not decoded at full resolution.
+                if im.format == 'JPEG' and max(im.size) >= 2 * edge:
+                    ratio = edge / max(im.size)
+                    im.draft('RGB', tuple(max(1, round(n * ratio)) for n in im.size))
                 im.thumbnail((edge, edge))
                 frame = ImageOps.exif_transpose(im).convert('RGB')
                 out = io.BytesIO()
                 frame.save(out, 'JPEG', quality=90 if large else 78)
-                return dict(data=base64.b64encode(out.getvalue()).decode('ascii'))
+                return out.getvalue()
         except ImportError as exc:
             raise ValueError('缺少 DNG 解码组件，请使用最新版或安装 rawpy。') from exc
         except Exception as exc:

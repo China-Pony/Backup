@@ -80,17 +80,17 @@ function collectionShelf(){
     <div class="actions">${studioBar()}${button('newCollection','新建相册','primary','folder')}</div></div>
     <div class="album-tabs">
     ${button('collectionTab',`全部原件 <small>${num(album.items.length)}</small>`,'secondary','photo',`data-i="-1" aria-pressed="${!active}"`)}
-    ${album.collections.map((item,i)=>button('collectionTab',`<span class="album-name">${esc(item.title)}</span> <small>${num(item.rows.length+item.missing.length)}</small>`,'secondary','',`data-i="${i}" aria-pressed="${item===active}" title="${esc(item.title)}"`)).join('')}
+    ${album.collections.map((item,i)=>button('collectionTab',`${albumCover(item)}<span class="album-name">${esc(item.title)}</span> <small>${num(item.rows.length+item.missing.length)}</small>`,'secondary','',`data-i="${i}" aria-pressed="${item===active}" title="${esc(item.title)}"`)).join('')}
     </div>
     ${active?`<div class="between"><b class="album-name">${esc(active.title)}</b><small class="grow">${num(active.rows.length)} 项可用 · ${size(active.size)}</small>
       <div class="actions">${button('collectMore','添加照片和视频','secondary')}${button('renameCollection','重命名','link')}${button('deleteCollection','删除相册','link')}
       ${button('exportCollection','导出整个相册','primary','down',active.rows.length&&!active.missing.length?'':'disabled')}</div></div>
       ${active.missing.length?`<div class="alert error"><span class="grow">${num(active.missing.length)} 个原件缺失、已变化或无法唯一定位，暂不能整册导出。</span>${button('missingMembers','检查引用')}</div>`:''}
       ${!active.rows.length?'<p class="sub">点击「添加照片和视频」，从当前备份中挑选。</p>':''}`
-      :'<p class="sub">点击放大，按住 Shift 勾选连续多项。加入相册只记录引用。</p>'}
+      :''}
   </section>`
 }
-function selectionBar(){
+function selectionBar(viewerOnly=false){
   const pick=$('[data-act=pickLarge]')
   if(pick){
     const on=picked.has(+pick.dataset.i)
@@ -100,7 +100,8 @@ function selectionBar(){
   }
   for(const tile of document.querySelectorAll('#film button'))
     tile.classList.toggle('selected',picked.has(+tile.dataset.film))
-  if(!$('#selectionBar')) return
+  if(viewerOnly||!$('#selectionBar')) return
+  updateDayButtons()
   $('#toSelection').textContent=uiLabel('返回已选','Selected')+' · '+num(picked.size)+' ↑'
   $('#toSelection').hidden=!picked.size||!selectionAbove
   const hidden=hiddenPicks
@@ -121,9 +122,9 @@ function selectionBar(){
     ${picked.size&&album.collections.some(a=>a!==active)?button('addCollection','加入相册','primary'):''}`}</div>`
   for(const el of document.querySelectorAll('[data-pick]')) el.checked=picked.has(+el.dataset.pick)
 }
-function encodedPicks(){
+function encodedPicks(single){
   const bytes=new Uint8Array(Math.ceil(album.items.length/8))
-  for(const i of picked) bytes[i>>3]|=1<<(i%8)
+  for(const i of single===undefined?picked:[single]) bytes[i>>3]|=1<<(i%8)
   let raw=''
   for(let i=0;i<bytes.length;i+=8192) raw+=String.fromCharCode(...bytes.subarray(i,i+8192))
   return btoa(raw)
@@ -215,6 +216,7 @@ function enableZoom(box,index,img){
     if(!box.isConnected) return resize.disconnect()
     draw()
   })
+  box.disconnectZoom=()=>resize.disconnect()
   resize.observe(box)
   const detail=async()=>{
     if(full||loading) return

@@ -100,7 +100,7 @@ function drawMobile(){
       const box=queue.shift()
       if(!box.isConnected)continue
       loading++
-      fillPhoto(box,+box.dataset.index,false).finally(()=>{loading--;next()})
+      fillPhoto(box,+box.dataset.index).finally(()=>{loading--;next()})
     }
   }
   coverObserver=new IntersectionObserver(entries=>{

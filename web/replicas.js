@@ -236,9 +236,10 @@ async function guardAction(act,index){
     close()
     return start('drill',{index,id})
   }
+  const sourceStage=$('#largePhoto')
   const saving=act==='guardSave'
   const r=await call('photoSafety',{id,index,...(saving?{goal:+$('#guardGoal').value}:{})})
-  if(album?.id!==id||!$('dialog').open)return
+  if(album?.id!==id||!$('dialog').open||sourceStage&&!sourceStage.isConnected)return
   if(saving){
     toast('保护目标已保存，下次巡检生效')
     return

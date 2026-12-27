@@ -4,6 +4,9 @@ const session = /^#[0-9a-f]{64}$/.test(location.hash) ? location.hash.slice(1) :
 sessionStorage.setItem('key', session)
 history.replaceState(null, '', '/')
 const paths = {
+  heart: 'M12 21 3.6 12A5.6 5.6 0 0 1 12 4.6 5.6 5.6 0 0 1 20.4 12Z',
+  calendar:'M5 5h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V7q0-2 2-2M3 10h18M8 3v4M16 3v4M8 14h1m3 0h1m3 0h1M8 17h1m3 0h1',
+  pause:'M7 4v16M17 4v16',
   rail: 'M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2ZM9 4v16',
   play: 'M7 4l13 8-13 8Z',
   up: 'M12 20V4M5 11l7-7 7 7',
@@ -148,7 +151,7 @@ async function call(op, data = {}) {
       body:JSON.stringify({op,locationId:state?.locationId,...data})
     })
     if(r.status===403)throw issue('session','会话已失效，请重新打开备份助手。')
-    if(r.ok&&(op==='detailImage'||op==='returnPixels'))return await r.blob()
+    if(r.ok&&(op==='detailImage'||op==='returnPixels'||op==='photoBlob'))return await r.blob()
     const body=await r.json()
     if(!r.ok)throw issue('http',body.error||'本地接口返回异常。')
     return body
@@ -169,6 +172,10 @@ function toast(msg) {
 function showDialog(heading, body, from='') {
   if (!$('dialog').open) dialogTrail=[]
   else if(from&&$('#dialogBody').querySelector(from)){
+    if($('.lightroom')){
+      setAuto(false)
+      discardStage()
+    }
     dialogTrail.push(captureDialog())
     if(dialogTrail.length>10)dialogTrail.shift()
   }
@@ -264,7 +271,6 @@ async function update(op = 'state', data = {}) {
     clearGalleryTrail()
     album=null
     nearby.clear()
-    filmCache.clear()
     clearThumbnailMemory()
     photoRangeKey=''
     photoRangeAnalysis=filteredSelection=null
@@ -316,6 +322,7 @@ async function update(op = 'state', data = {}) {
   if (['gallery','mobile'].includes(view) && state.album && (state.album!==album?.id||state.collectionVersion!==album?.collectionVersion) && !state.busy) {
     const report=await call('report',{kind:'album',id:state.album})
     if (stamp!==serial) return
+    if(starSaving&&album?.id===report.id)return
     if(album?.id===report.id&&album.collectionVersion!==report.collectionVersion){
       clearGalleryTrail()
       resetPicked()
@@ -847,18 +854,22 @@ document.addEventListener('input',e=>{
   uiPreference('tile',2,gridSize)
 })
 function preferPages(){
-  return state.packs.reduce((n,p)=>n+(p.native?p.count:0),0)>3000
+  return uiPreference('libraryMode','full')==='pages'
 }
 function galleryPage() {
   if(!state.busy&&album?.page&&album.id===state.album)return pageGrid()
   const ready=!state.busy&&!state.albumDeferred&&state.album&&state.album===album?.id
-  const head=`<section class="panel library"><div class="headline"><h2>本地相册</h2>
+  const videoCount=ready&&album.kinds?album.kinds.filter(t=>t==='视频').length:0
+  const head=`<section class="panel library local-library"><div class="headline">
+    ${ready?`<details class="index-info"><summary>本地图库 <span>${num(album.items.length-videoCount)} 张照片 · ${num(videoCount)} 个视频</span></summary>
+      <p class="sub">${num(album.items.filter(r=>r[3]).length)} 张有拍摄时间，其余按修改时间显示。复用 ${num(album.reused||0)} 项索引。首次读取拍摄时间可能较久。</p></details>`:'<h2>本地图库</h2>'}
+    ${ready?button('reloadAlbum','刷新','secondary','refresh',disabled()):''}
     ${ready?button('galleryTools','图库工具','link','sliders',`aria-controls="galleryActions" aria-expanded="${showGalleryTools}"`):''}
     <div class="actions" id="galleryActions">
     ${album?.canCollect?button('aiPanel','本地智能相册','secondary','search',disabled()):''}
     ${button('pageStart','分页快览','secondary','grid',disabled())}
     ${button('previewOptions','预览与缓存')}
-    ${button('reloadAlbum','刷新','secondary','refresh',disabled())}
+    ${!ready?button('reloadAlbum','刷新','secondary','refresh',disabled()):''}
     ${button('similar','查找相似照片','secondary','search',disabled())}
     ${button('readDates','读取拍摄时间','secondary','clock',disabled())}
     ${button('open','打开目录','link','folder',state.storage?.exists?'':'disabled')}</div></div>`
@@ -884,26 +895,31 @@ function galleryPage() {
   filters.push(...studioFilters())
   if(album.analyzed) filters.push(['similar','相似照片 · '+album.groups.length+' 组'])
   if(!filters.some(([id])=>id===photoFilter)) photoFilter=''
-  const videoCount=album.kinds.filter(t=>t==='视频').length
   if (!months.includes(photoMonth)) photoMonth=''
-  return head+`<details class="index-info"><summary>全库 · ${num(album.items.length-videoCount)} 张照片 · ${num(videoCount)} 个视频</summary>
-    <p class="sub">${num(album.items.filter(r=>r[3]).length)} 张有拍摄时间，其余按修改时间显示。复用 ${num(album.reused||0)} 项索引。首次读取拍摄时间可能较久。</p></details>
+  return head+`
     ${!album.decoder?'<p class="alert error">当前 Python 缺少 Pillow，无法生成预览。</p>':''}
     ${album.analyzed?`<div class="alert">找到 ${num(album.groups.length)} 组相似照片，跳过 ${num(album.skipped)} 张无法解析的照片。分组仅供人工比对。${button('showSimilar','查看分组','link')}</div>`:''}
     ${shelf}${!album.canCollect||album.collectionError||group||addingTo()?studioBar():''}${aiSummary()}
     ${currentCollection()?'':placeholderOption('showPlaceholders',album.placeholders?.length,showPlaceholders)}
-    <div class="timeline" aria-label="按月浏览">${months.map((m,i)=>`<button class="secondary" aria-pressed="${photoMonth===m}" data-act="timeline" data-i="${i}">${esc(m)} <small>${num(counts.get(m))}</small></button>`).join('')}</div>
-    <div class="searchbar space">
-    ${selectList('photoFilter','智能相册',filters,photoFilter)}
-    <input id="photoQ" type="search" aria-label="搜索相册" placeholder="文件名、目录、标签或备注" value="${esc(photoQ)}">
-    ${selectList('photoMonth','筛选月份',[['','全部月份'],...months.map(m=>[m,m])],photoMonth)}
-    ${selectList('photoOrder','照片排序',[['new','最新在前'],['old','最早在前'],['big','最大在前']],photoOrder)}
-    <div id="browseMode"></div>
-    <label class="density">${icon('grid')}<input type="range" id="tileSize" aria-label="${uiLabel('缩略图大小','Thumbnail size')}" value="${gridSize}" min="0" max="${gridSizes.length-1}" step="1">${icon('photo')}</label></div>
-    <div id="photos"></div></section>`
+    ${libraryBar(filters,months,counts)}`
 }
-function highlightMonth(){
-  document.querySelectorAll('.timeline button').forEach((el,i)=>el.setAttribute('aria-pressed',String($('#photoMonth').options[i+1].value===photoMonth)))
+function libraryBar(filters,months,counts){
+  return `<div class="lens-nav">
+    <div class="lens-switch" aria-label="媒体类型">${[['','全部','layers'],['photos','照片','photo'],['videos','视频','play'],['star','收藏','heart']].map(([key,name,symbol],i)=>
+      button('lensType',name,'',symbol,`data-i="${i}" data-type="${key}" aria-pressed="${photoFilter===key}"`)).join('')}</div>
+    <div class="lens-find">${icon('search')}<input id="photoQ" type="search" aria-label="搜索相册" placeholder="${uiLabel('搜索文件、目录、标签或备注','Search files, folders, tags or notes')}" value="${esc(photoQ)}"></div>
+    <div class="lens-switch lens-views" aria-label="视图">${[['时间线','calendar'],['照片墙','grid'],['详细','menu']].map(([name,symbol],i)=>
+      button('lensLayout',`<span>${name}</span>`,'',symbol,`data-i="${i}" aria-label="${name}" title="${name}" aria-pressed="${i===libraryLayout}"`)).join('')}</div>
+    </div>
+    <div class="lens-controls">
+    ${selectList('photoFilter','智能相册',filters,photoFilter)}
+    ${selectList('photoMonth','筛选月份',[['','全部月份'],...months.map(m=>[m,m+' · '+num(counts.get(m))])],photoMonth)}
+    ${selectList('photoOrder','照片排序',[['new','最新在前'],['old','最早在前'],['big','最大在前']],photoOrder)}
+    <label class="lens-date" title="在当前结果中定位到最近的日期">${icon('calendar')}<span>跳至日期</span><input id="lensDate" type="date" aria-label="跳至日期"></label>
+    <div id="browseMode"></div>
+    <label class="density">${icon('grid')}<input type="range" id="tileSize" aria-label="${uiLabel('缩略图大小','Thumbnail size')}" value="${gridSize}" min="0" max="${gridSizes.length-1}" step="1">${icon('photo')}</label>
+    </div>
+    <div id="photos"></div></section>`
 }
 function drawPhotos() {
   if (!$('#photos')) return
@@ -912,7 +928,7 @@ function drawPhotos() {
   const pane=$('#virtualPane')
   const filterKey=JSON.stringify([album.id,album.collectionVersion,collectionId,addingId,mobileScope,q,photoOrder,photoFilter,photoMonth,showPlaceholders])
   const sameRows=photoRangeKey===filterKey&&photoRangeAnalysis===aiResult
-  const anchor=sameRows?pane?.topTile():0
+  const anchor=sameRows?(pane?.topTile()??photoStart):0
   if(!sameRows) rangeStart=null
   photoRangeKey=filterKey
   photoRangeAnalysis=aiResult
@@ -934,7 +950,7 @@ function drawPhotos() {
   hiddenPicks=0
   if(filteredSelection)for(const id of picked)if(!filteredSelection.has(id))hiddenPicks++
   if (photoStart>=photoRows.length) photoStart=0
-  const virtual=virtualMode??photoRows.length>300
+  const virtual=virtualMode??true
   const page=virtual?[]:photoRows.slice(photoStart,photoStart+30)
   const canPick=canFilterPicks()
   const emptyResult=addingTo()?.rows.length===album.items.length
@@ -946,12 +962,18 @@ function drawPhotos() {
     page.map(tile).join('')+'</div>'+(virtual?'':paging(photoStart,photoRows.length,30).replace('data-act="prev"','data-act="photoPrev"').replace('data-act="next"','data-act="photoNext"'))
   function tile(i,k){
       const [name,n,stamp]=album.items[i]
+      const video=album.kinds[i]==='视频'
+      const info=marker(i),title=name.split('/').pop()
       return `<div class="photo-tile">${canPick?`<label class="photo-select"><input type="checkbox" data-pick="${i}" aria-label="勾选 ${esc(name)}" ${picked.has(i)?'checked':''}></label>`:''}
-        <button data-act="photo" data-i="${photoStart+k}" title="${esc(name)}"><span class="photo-box" data-index="${i}">加载中</span>
-        <b>${esc(aiResult?.labels?.[i]||'')} ${marker(i)}${photoFilter==='similar'?'第 '+groupByPhoto.get(i)+' 组 · ':''}${esc(name.split('/').pop())}</b><small>${esc(stamp.slice(0,10))} · ${size(n)}${aiFlag(i)}</small></button></div>`
+        <button data-act="photo" data-i="${photoStart+k}" aria-label="${esc(name)}" title="${esc(name)}">
+        <span class="photo-box" data-index="${i}">加载中</span>
+        ${video?`<span class="lens-play">${icon('play')}<span>${size(n)}</span></span>`:''}
+        ${info?`<span class="lens-mark">${info}</span>`:''}
+        <b>${esc(aiResult?.labels?.[i]||'')} ${info}${photoFilter==='similar'?'第 '+groupByPhoto.get(i)+' 组 · ':''}${esc(title)}</b><small>${esc(stamp.slice(0,10))} · ${size(n)}${aiFlag(i)}</small></button></div>`
     }
   applyGridSize()
   observeSelection()
+  prepareLibrary()
   if(virtual&&photoRows.length) return mountGrid(tile,anchor)
   selectionBar()
   loadTiles()
@@ -971,134 +993,26 @@ function loadTiles(){
   flushTiles()
 }
 function flushTiles(){
-  if(performance.now()<tilesAfter)return
+  if($('dialog[open] .lightroom'))return
   while(tileReads<2&&tileQueue.length){
     const box=tileQueue.shift()
     if(!box.isConnected||!album)continue
     box.dataset.loading='true'
     tileReads++
-    fillPhoto(box,+box.dataset.index,false).finally(()=>{tileReads--;flushTiles()})
+    fillPhoto(box,+box.dataset.index).finally(()=>{tileReads--;flushTiles()})
   }
 }
-async function fillPhoto(box,index,large) {
+async function fillPhoto(box,index) {
   try {
-    if(album.kinds[index]==='视频'){
-      if(!large) return await videoCover(box,index)
-      const r=await call('video',{id:album.id,index})
-      if(!box.isConnected) return
-      const video=document.createElement('video')
-      video.controls=true
-      video.preload='metadata'
-      video.onerror=()=>{box.textContent='当前浏览器无法播放此格式，请从备份目录打开原件。'}
-      video.src=r.url
-      box.replaceChildren(video)
-      videoScrub(box,video,r.url)
-      return
-    }
-    const r=await previewData(index,large,box.clientWidth*devicePixelRatio<=180)
-    if (!box.isConnected) return
-    const pixels=Uint8Array.fromBase64?Uint8Array.fromBase64(r.data):Uint8Array.from(atob(r.data),c=>c.charCodeAt(0))
-    const url=URL.createObjectURL(new Blob([pixels],{type:'image/jpeg'}))
-    const img=new Image()
+    if(album.kinds[index]==='视频')return await videoCover(box,index)
+    const r=await thumbnail(album.id,index,box.clientWidth*devicePixelRatio<=180)
+    if(!box.isConnected)return
+    const img=jpeg(r)
     img.alt=album.items[index][0]
-    img.onload=img.onerror=()=>URL.revokeObjectURL(url)
-    img.src=url
     await img.decode()
-    if(!box.isConnected) return
-    box.replaceChildren(img)
-    if(large){enableZoom(box,index,img);preloadNearby(index)}
-  } catch(e) { box.textContent=large?e.message:'无法预览' }
+    if(box.isConnected)box.replaceChildren(img)
+  } catch { if(box.isConnected)box.textContent='无法预览' }
 }
-function filmstrip(index){
-  const start=Math.max(0,Math.min(index-3,previewRows.length-7))
-  return previewRows.slice(start,start+7).map((id,k)=>{
-    const item=album.items[id],n=start+k
-    const label=esc(item[0])
-    return `<button data-act="film" data-i="${n}" data-film="${id}" aria-current="${n===index}" title="${label}" aria-label="${label}">
-      ${icon(album.kinds[id]==='视频'?'play':'photo')}</button>`
-  }).join('')
-}
-// Reuse only a small window of thumbnails while this viewer is open.
-const filmCache=new Map()
-function filmImage(id){
-  const key=album.id+'-'+id
-  if(!filmCache.has(key)){
-    const request=previewData(id,false,true)
-    filmCache.set(key,request)
-    request.catch(()=>{if(filmCache.get(key)===request)filmCache.delete(key)})
-    if(filmCache.size>16)filmCache.delete(filmCache.keys().next().value)
-  }
-  return filmCache.get(key)
-}
-async function loadFilm(){
-  const strip=$('#film')
-  if(!strip) return
-  const pending=Array.from(strip.children)
-  async function next(){
-    while(strip.isConnected&&pending.length){
-      const tile=pending.shift()
-      if(album.kinds[+tile.dataset.film]==='视频') continue
-      try {
-        const r=await filmImage(+tile.dataset.film)
-        if(tile.isConnected&&r.data) tile.replaceChildren(jpeg(r.data))
-      } catch { /* The button remains usable even when this thumbnail is unavailable. */ }
-    }
-  }
-  await Promise.all([next(),next()])
-}
-function lightbox(index) {
-  if (index<0 || index>=previewRows.length || state.album!==album?.id) return
-  photoIndex=index
-  const i=previewRows[index], [name,n,stamp,taken]=album.items[i]
-  const video=album.kinds[i]==='视频'
-  showDialog(video?'视频预览':'照片预览',`<div class="viewer"><div class="viewer-main">
-    <div id="largePhoto" class="${video?'':'zoom-stage'}">正在读取…</div>
-   <div class="between photo-controls">${button('backPhoto','上一张','secondary','back',index?'':'disabled')}
-   <small>${index+1} / ${previewRows.length}</small>
-   ${button('forwardPhoto','下一张','secondary','more',index+1<previewRows.length?'':'disabled')}
-   ${album.canCollect&&!album.collectionError?button('pickLarge','勾选此项','secondary','',`data-i="${i}"`) :''}</div>
-   ${video?'':`<div class="actions zoom-tools"><button class="secondary" id="zoomOut" aria-label="缩小" disabled>−</button>
-     <small id="zoomLevel"></small><button class="secondary" id="zoomIn" aria-label="放大" disabled>＋</button>
-     <button class="link" id="zoomNative" disabled>100%</button><button class="link" id="zoomFit" disabled>适应窗口</button>
-     <small>滚轮或双击缩放，拖动查看细节</small></div>`}
-   ${previewRows.length>1?'<div id="film">'+filmstrip(index)+'</div>':''}
-   </div><div class="inspector"><h3>${icon(video?'archive':'photo')}${video?'视频信息':'照片信息'}</h3>
-   <p class="photo-path">${marker(i)} ${esc(name)} ${esc(markOf(i).tags||'')} ${esc(markOf(i).note||'')}</p>
-   ${button('guardPhoto','副本与保护目标','link','shield','data-i="'+i+'"')}
-   ${album.pairs?.[i]?`<details><summary>关联文件（最多显示 50 项）</summary>${album.pairs[i].map(f=>`<p class="photo-path">${esc(f)}</p>`).join('')}</details>`:''}
-   <p class="sub">${taken?'拍摄':'修改'}时间 ${esc(stamp)} · ${size(n)}</p>
-   ${video?'':`<div id="aiImage">${button('aiDetail','查看本地分析详情','link','',`data-i="${i}"`)}</div>`}
-   ${video?'':'<details id="exif"><summary>EXIF 与图片信息</summary><div>读取中…</div></details>'}
-   <div class="viewer-keys">
-     <div><kbd>←</kbd><kbd>→</kbd> <span>切换文件</span></div>
-     ${album.canCollect&&!album.collectionError?'<div><kbd>P</kbd> <span>勾选或取消</span></div>':''}
-     ${video?'':'<div><kbd>Z</kbd> <span>原大 / 适应</span></div>'}
-     <div><kbd>Esc</kbd> <span>返回</span></div>
-   </div></div></div>`)
-  selectionBar()
-  fillPhoto($('#largePhoto'),i,true)
-  loadFilm()
-  const detail=$('#exif div')
-  if(detail) call('exif',{id:album.id,index:i}).then(r=>{
-    detail.innerHTML=r.rows.map(([key,value])=>`<div class="entry"><small>${esc(key)}</small><b>${esc(value)}</b></div>`).join('')
-  }).catch(e=>{detail.textContent=e.message})
-}
-document.addEventListener('keydown',e=>{
-  if(e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||e.isComposing||!$('dialog[open] #largePhoto')||
-     e.target.closest('input,textarea,select,video,[contenteditable=true]'))return
-  if(!e.repeat&&e.key.toLowerCase()==='p'){
-    e.preventDefault()
-    $('[data-act=pickLarge]')?.click()
-  }
-  if(!e.repeat&&e.key.toLowerCase()==='z'){
-    e.preventDefault()
-    $('#largePhoto.enlarged')?$('#zoomFit')?.click():$('#zoomNative')?.click()
-  }
-  if (['ArrowLeft','ArrowRight'].includes(e.key)) {
-    e.preventDefault()
-    lightbox(photoIndex+(e.key==='ArrowLeft'?-1:1))
-  }
-})
 let photoTimeout
 document.addEventListener('input',e=>{
   if (e.target.id==='photoQ') {
@@ -1781,6 +1695,7 @@ function updateSelection() {
   for (const el of document.querySelectorAll('[data-act=libRecover],[data-act=libDelete]')) el.disabled=!selected.size
 }
 async function handle(act, i) {
+  if(act.startsWith('lens'))return lensAction(act,i)
   if(act.startsWith('union'))return unionAction(act,i)
   if(['pageStart','pageApply','pageFull','pagePrev','pageNext','pageOpen','pageJump'].includes(act))return sliceAction(act,i)
   if(['cacheOptimize','cacheCoverage','cacheWarm'].includes(act))return previewHandle(act,i)
@@ -1789,6 +1704,7 @@ async function handle(act, i) {
   if(act==='galleryTools'){
     showGalleryTools=!showGalleryTools
     $('[data-act=galleryTools]').setAttribute('aria-expanded',String(showGalleryTools))
+    $('#virtualPane')?.resizeTiles()
     return
   }
   if(act==='findRoot'){
@@ -1931,14 +1847,6 @@ async function handle(act, i) {
       photoStart=0
       revision=''
       return paint()
-    case 'timeline': {
-      const month=$('#photoMonth').options[i+1].value
-      photoMonth=photoMonth===month?'':month
-      $('#photoMonth').value=photoMonth
-      photoStart=0
-      drawPhotos()
-      return highlightMonth()
-    }
     case 'collectionTab':
       if(i<0&&currentCollection()&&galleryBase)return pageReturn()[1]()
       if(i>=0&&!currentCollection()&&!aiResult)galleryBase=galleryOrigin()
@@ -1963,7 +1871,10 @@ async function handle(act, i) {
       setPicked(i,!picked.has(i))
       return selectionBar()
     }
-    case 'virtualMode': virtualMode=!$('#virtualPane');photoStart=0;return drawPhotos()
+    case 'virtualMode':
+      virtualMode=!(virtualMode??true)
+      photoStart=0
+      return drawPhotos()
     case 'cacheSave':case 'previewOptions':case 'cacheClear':case 'cachedPage':case 'doClear':return previewHandle(act,i)
     case 'compareFit':case 'compareOne':return
     case 'draftLoad':case 'markEditor':case 'ruleEditor':case 'markSave':case 'ruleSave':case 'dropRule':case 'catalog':case 'catalogOut':case 'catalogIn':case 'comparePhotos':return studioHandle(act)
@@ -2322,7 +2233,6 @@ document.addEventListener('change', (e) => {
     photoFilter=$('#photoFilter').value
     photoMonth=$('#photoMonth').value
     photoOrder=$('#photoOrder').value
-    highlightMonth()
     photoStart=0
     drawPhotos()
   }
@@ -2350,8 +2260,8 @@ $('dialog').addEventListener('close', () => {
   dialogTrail=[]
   manualPlan=exportPreview=null
   rtRelease()
+  leaveViewer()
   previewRows=[]
-  filmCache.clear()
   if (imageUrl) URL.revokeObjectURL(imageUrl)
   pcRequest++
   browsing++

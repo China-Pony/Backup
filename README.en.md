@@ -43,6 +43,8 @@ Open **Phone albums → Scan phone albums** to index local media and Android fav
 
 ## Personal albums
 
+The gallery opens as a continuous timeline. Jump to a date, select a day or switch to a compact grid or detail view. The viewer preloads adjacent images and loads native pixels when you zoom. Press **F** for favorites, **I** for file details, **H** to hide the bottom bar and **Esc** to return. Use Gallery tools for quick pages, preview caching or capture dates. Video controls include playback speed and ten-second skips.
+
 Open the gallery with your backup selected. Inspect thumbnails, zoom and pan photos at full resolution or play a video, then select items across pages. Create an album or add to an existing one. Removing items or deleting an album changes only the local references in `.local/albums.sqlite3`. Keep this file when upgrading.
 
 Export the entire album to a new folder outside the backup. Choose a flat folder or keep the original phone paths. Each copy is checked against the original SHA-256. Exports preserve embedded metadata, including location if present. Resolve missing references before exporting. A virtual album does not protect a file from future mirror operations.

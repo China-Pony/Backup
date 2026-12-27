@@ -31,6 +31,31 @@ class CacheTests(ReleaseFixture):
     def enable(self,encrypted=True):
         self.config('save',enabled=True,encrypted=encrypted,limit=16,folder=str(self.folder))
 
+    def test_binary_previews_share_verified_cache_and_validate_album(self):
+        self.enable()
+        query = dict(self.query, op='photoBlob', small=True)
+        raw, mime = self.c.api(query)
+        self.assertEqual(mime, 'image/jpeg')
+        with patch.object(gallery, 'render_bytes', side_effect=AssertionError):
+            self.assertEqual(raw, self.c.api(query)[0])
+            self.assertEqual(raw, base64.b64decode(self.c.api(dict(self.query, small=True))['data']))
+        with self.assertRaises(ValueError):
+            self.c.api(dict(query, id='stale'))
+        with self.assertRaises(ValueError):
+            self.c.api(dict(query, index=-1))
+
+    def test_jpeg_decode_preserves_orientation_and_resolution(self):
+        exif = Image.Exif()
+        exif[274] = 6
+        path = self.folder.parent/'portrait.jpg'
+        Image.new('RGB', (4000, 3000), 'white').save(path, exif=exif)
+        before = path.read_bytes()
+        for edge in (180, 360, 1920):
+            data = gallery.render_bytes(path, edge == 1920, edge == 180)
+            with Image.open(io.BytesIO(data)) as frame:
+                self.assertEqual(frame.size, (edge * 3 // 4, edge))
+        self.assertEqual(path.read_bytes(), before)
+
     def test_encrypted_cache_and_offline_browse(self):
         self.enable()
         pic=self.c.api(dict(self.query,small=True))
@@ -40,7 +65,7 @@ class CacheTests(ReleaseFixture):
         self.assertNotIn(raw,next(self.folder.glob('*.sqlite3')).read_bytes())
         self.c=desktop.Controller(self.c.settings)
         self.load()
-        with patch.object(gallery,'render',side_effect=AssertionError):
+        with patch.object(gallery,'render_bytes',side_effect=AssertionError):
             self.assertTrue(self.c.api(dict(self.query,small=True))['cached'])
         with patch('destinations.volume',side_effect=Exception('offline')) as vol:
             vol.side_effect=None

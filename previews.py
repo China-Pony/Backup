@@ -151,19 +151,19 @@ class Cache:
                     self.warning=str(exc)
             return dict(count=count,used=used,warning=self.warning,autoWarm=cfg.get('autoWarm',False),**{k:cfg[k] for k in ('folder','limit','enabled','encrypted')})
 
-    def decode(self,blob):
+    def decode(self,blob,*,binary=False):
         raw=protect(blob,True) if self.config['encrypted'] else blob
         b.check(hashlib.sha256(raw[32:]).digest()==raw[:32],'缓存校验失败，已跳过。')
-        return base64.b64encode(raw[32:]).decode()
+        return raw[32:] if binary else base64.b64encode(raw[32:]).decode()
 
-    def get(self,k):
+    def get(self,k,*,binary=False):
         with self.lock:
             if self.config['enabled']:
                 try:
                     with self.connect(self.config) as db:
                         row=db.execute('SELECT payload FROM thumb WHERE id=?',(k,)).fetchone()
                         if row:
-                            result=self.decode(row[0])
+                            result=self.decode(row[0],binary=binary)
                             db.execute('UPDATE thumb SET seen=? WHERE id=?',(time.time_ns(),k))
                             return result
                 except (OSError,ValueError) as exc:

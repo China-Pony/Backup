@@ -36,7 +36,7 @@ python -X utf8 -B build_release.py --portable-only
 
 ## 界面设计和回归测试
 
-各页的布局选择和复测重点见 [界面设计审查](界面设计审查.md)。可选的前端测试需要 Pillow、本机 Edge、Node.js 和 playwright-core。运行 `python -B -X utf8 qa_ui.py` 前，请保证 Node.js 能从项目或 NODE_PATH 找到 playwright-core。运行程序本身无需 Node.js。测试使用临时目录、模拟手机和被拦截的系统通知及关机调用。截图写入 `.local/ui-review/`，不会提交到 Git。
+各页的布局选择和复测重点见 [界面设计审查](界面设计审查.md)。可选的前端测试需要 Pillow、本机 Edge、Node.js 和 playwright-core。运行 `python -B -X utf8 qa_ui.py` 前，请保证 Node.js 能从项目或 NODE_PATH 找到 playwright-core。运行程序本身无需 Node.js。测试使用临时目录、模拟手机和被拦截的系统通知及关机调用。截图写入 `build/ui-review/`。运行 `python -B -X utf8 qa_gallery.py` 可复测本地图库的快速切图、视频资源释放、相册持久化和 5 万条时间线。参阅[图库设计与测量边界](docs/gallery-design.md)。
 
 ## 恢复到手机测试
 

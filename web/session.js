@@ -281,7 +281,7 @@ function drawPageBack(){
 // Only explicitly designated, non-confirmation panels may be parents.
 function captureDialog(){
   const body=$('#dialogBody')
-  const frame={view,location:state.locationId,heading:$('#dialog-title').textContent,
+  const frame={view,location:state.locationId,heading:$('.lightroom')?'媒体预览':$('#dialog-title').textContent,
     nodes:[...body.childNodes],focus:document.activeElement,top:$('dialog').scrollTop,
     scroll:[...body.querySelectorAll('[id],.lib-tabs,.searchbar')].filter(e=>e.scrollTop||e.scrollLeft)
       .map(e=>[e,e.scrollTop,e.scrollLeft])}
@@ -317,6 +317,7 @@ function backDialog(){
   if(frame.vault)vaultSelection=null
   if(frame.pc)({pcFolder,pcDrives,comparing}=frame.pc)
   $('#dialogBody').replaceChildren(...frame.nodes)
+  if($('.lightroom'))lightbox(photoIndex)
   if($('#unionGrid,#unionDetail'))loadUnionImages()
   dialogBackLabel()
   $('dialog').scrollTop=frame.top

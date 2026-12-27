@@ -17,6 +17,9 @@ import backup
 HERE = Path(__file__).resolve().parent
 ASSETS = {'/': ('index.html','text/html'), '/app.js': ('app.js','text/javascript'),
           '/style.css': ('style.css','text/css'), '/media.svg': ('media.svg','image/svg+xml'),
+          '/library.css': ('library.css','text/css'),
+          '/library.js': ('library.js','text/javascript'),
+          '/viewer.js': ('viewer.js','text/javascript'),
           '/session.js': ('session.js','text/javascript'),
           '/return.js': ('return.js','text/javascript'),
           '/mobile.js': ('mobile.js','text/javascript'),
@@ -155,7 +158,7 @@ class Handler(BaseHTTPRequestHandler):
                 result={}
             else:
                 result=self.server.controller.api(data)
-            if data.get('op') in ('detailImage','returnPixels'):
+            if data.get('op') in ('detailImage','returnPixels','photoBlob'):
                 return self.send_bytes(200, *result)
             if data.get('op')=='video':
                 result['url']=video_url(self.server,data['id'],data['index'])

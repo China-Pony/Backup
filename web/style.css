@@ -914,7 +914,6 @@ nav .nav-name,.help .nav-name {min-width:0;overflow-wrap:anywhere;text-align:lef
   .library .shelf .studio-tools {gap:6px}
   .library .shelf .headline button {padding-inline:5px}
 }
-dialog:has(#largePhoto) {width:min(1290px,96vw);max-width:96vw;max-height:96dvh}
 dialog:has(.viewer) #dialogBody {padding:0 18px 14px}
 dialog:has(.viewer) #dialogBody>.headline {margin-bottom:14px;padding:12px 0}
 .viewer {display:grid;grid-template-columns:minmax(0,1fr) minmax(240px,23%);gap:18px}

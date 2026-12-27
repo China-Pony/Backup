@@ -8,13 +8,17 @@ async function check() {
   try {
     const page = await browser.newPage({locale:'zh-CN'})
     const errors = []
-    page.on('pageerror',e=>errors.push(e.message))
+    page.on('pageerror',e=>{console.error(e.stack);errors.push(e.message)})
     page.setDefaultTimeout(8000)
     await page.goto(process.env.TEST_URL)
     const shot = name=>page.screenshot({
       path:path.join(process.env.UI_SCREENSHOTS,name+'.png'),fullPage:true,animations:'disabled'
     })
-    const click = act=>page.locator('[data-act="'+act+'"]:visible').first().click()
+    const click = async act=>{
+      if(await page.locator('#galleryActions [data-act="'+act+'"]').count()&&!await page.locator('#galleryActions').isVisible())
+        await page.locator('[data-act=galleryTools]').click()
+      return page.locator('[data-act="'+act+'"]:visible').first().click()
+    }
     const layout = async label=>{
       const overflow=await page.evaluate(()=>{
         const selectors='html,dialog[open],.panel,.headline,.alert,.copy,.setting,.entry,.toolsRow,.searchbar,.mode-options,.actions,#dialogBody,.metrics,.stat-cards,.endpoint,.end-info,.viewer,.viewer-main,.sync-group,.sync-tabs,.rt-summary,.themes,#toolTabs,#jumpPanel,.records,#film,.stage-chart,header'
@@ -125,10 +129,12 @@ async function check() {
     await page.locator('#pageSlice .photo-box img').first().waitFor()
     await layout('paged grid')
     await page.locator('#pageSlice .photo-box img').first().click()
+    await click('lensInfo')
     await click('guardPhoto')
     await page.locator('#guardGoal').waitFor()
     await layout('individual safety')
-    await up('原件预览')
+    await up('媒体预览')
+    await page.waitForSelector('.lightroom #largePhoto')
     await click('close')
     await page.fill('#sliceTerm','no-such-name')
     await click('pageApply')
@@ -334,6 +340,9 @@ async function check() {
     await page.fill('#cachePath',path.join(process.env.TEST_EXPORT,'cache'))
     await click('cacheSave')
     await page.locator('dialog').waitFor({state:'hidden'})
+    await page.waitForSelector('#virtualPane img')
+    await click('virtualMode')
+    await page.waitForSelector('[data-act=photoNext]')
     await click('virtualMode')
     await page.waitForSelector('#virtualPane img')
     assert.ok(await page.evaluate(()=>thumbMemory.size>0&&thumbMemory.size<=160))
@@ -358,8 +367,9 @@ async function check() {
     await page.keyboard.press('Alt+ArrowLeft')
     assert.equal(await page.inputValue('#cacheLimit'),'4096')
     await up('照片浏览')
-    await click('timeline')
-    await click('timeline')
+    await page.selectOption('#photoMonth',{index:1})
+    assert.ok(await page.evaluate(()=>!!photoMonth))
+    await page.selectOption('#photoMonth','')
     const firstTile=page.locator('.photo-tile').first()
     const initialTile=(await firstTile.boundingBox()).width
     await page.locator('#tileSize').press('End')
@@ -474,9 +484,10 @@ async function check() {
     await page.mouse.up()
     assert.notEqual((await img.boundingBox()).x,before.x)
     await page.keyboard.press('z')
-    assert.ok((await img.boundingBox()).width<1000)
+    const fit=await img.boundingBox(),bounds=await stage.boundingBox()
+    assert.ok(fit.width<=bounds.width+1&&fit.height<=bounds.height+1&&fit.width<before.width)
     await stage.dblclick()
-    assert.ok((await img.boundingBox()).width>1000)
+    assert.ok((await img.boundingBox()).width>fit.width*2.9)
     await page.mouse.wheel(0,-50)
     await click('pickLarge')
     await shot('album-detail')
@@ -572,6 +583,7 @@ async function check() {
     assert.equal(await page.evaluate(()=>state.job.status),'success',await page.evaluate(()=>state.job.message))
     await click('showSimilar')
     await click('photo')
+    await click('lensInfo')
     await page.locator('#exif summary').click()
     await page.locator('#exif .entry').first().waitFor()
     await layout('photo details')

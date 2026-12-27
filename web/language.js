@@ -1,6 +1,16 @@
 'use strict'
 // Translate UI strings only. File rows, paths, user inputs and report bodies stay verbatim.
 const enLabels={
+ '本地图库':'Local library','图库工具':'Library tools','新建动态相册':'New smart album','索引与迁移':'Catalog & transfer',
+ '分页快览':'Quick pages','预览与缓存':'Preview cache','查找相似照片':'Find similar photos','读取拍摄时间':'Read capture dates',
+ '本地智能相册':'Local AI','照片墙':'Grid','时间线':'Timeline','详细':'Details','查看已选':'Review picks',
+ '跳至日期':'Jump to date','选择当天':'Select day','取消当天':'Deselect day','切换分页':'Use pages','连续滚动':'Use timeline',
+ '媒体预览':'Media viewer','自动播放':'Slideshow','播放或暂停':'Play / pause','专注查看':'Focus mode','详情':'Info',
+ '原大 / 适应':'Actual size / fit','适应':'Fit','勾选此项':'Select','已勾选':'Selected','选择日期':'Pick date',
+ '全部媒体':'All media','仅照片':'Only photos','仅视频':'Only videos','我的收藏':'Favorites','收藏':'Favorites',
+ '全部月份':'All months','最新在前':'Newest first','最早在前':'Oldest first','最大在前':'Largest first',
+ '照片信息':'Photo info','视频信息':'Video info','查看本地分析详情':'Local analysis','副本与保护目标':'Copies & protection',
+ '切换文件':'Change item','幻灯片间隔':'Slide interval','勾选或取消':'Toggle selection','空格':'Space',
  '扫描方式':'Scan method','标准扫描':'Standard scan','快速增量 · 近期新增':'Quick import · recent additions',
  '深度核验':'Deep verification','智能选择':'Adaptive scan','当前模式需要扫描完整目录。':'This mode requires a full scan.',
  '智能选择按上次扫描耗时和文件数选择标准或快速。快速增量只查近期媒体新路径，请定期标准扫描。':'Adaptive mode uses the last scan time and file count. Quick import only checks recent media at new paths. Run a standard scan periodically.',
