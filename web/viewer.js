@@ -317,6 +317,9 @@ async function showMovie(s){
           return
         }
         video.oncanplay=null
+        // canplay can complete the return seek after the watchdog has taken
+        // over. Count this as a warm-up too, so subsequent clips open directly.
+        if(box.dataset.buffering)uhdPrimed=true
         delete box.dataset.buffering
         video.controls=true
         box.dataset.ready='true'
@@ -331,10 +334,7 @@ async function showMovie(s){
         let returning=false
         const restore=()=>{
           if(!isCurrent(s)||!video.paused||video.currentTime>.05)return ready()
-          if(returning){
-            uhdPrimed=true
-            return ready()
-          }
+          if(returning)return ready()
           returning=true
           try{video.currentTime=0}catch{ready()}
         }

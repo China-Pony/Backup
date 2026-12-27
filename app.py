@@ -107,7 +107,7 @@ class Handler(BaseHTTPRequestHandler):
                 # recordings. Keep cancellation, short ranges and seeks bounded.
                 chunk=1024*1024 if size>=512*1024**2 else 262144
                 while start<stop:
-                    if start and start%chunk==0 and hasattr(self.server.controller,'media_tasks'):
+                    if hasattr(self.server.controller,'media_tasks'):
                         self.server.controller.media_tasks.foreground()
                     block=stream.read(min(stop-start,chunk))
                     if not block:
