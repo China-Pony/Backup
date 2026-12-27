@@ -1746,6 +1746,8 @@ class Controller:
             cached=self.cache.get(k)
             if cached:
                 return dict(data=cached)
+            if entry[1]>paged_library.STREAM_LIMIT:
+                return dict(data=None)
             try:
                 payload=paged_library.video_frame(path,quick=True)
             except Exception:

@@ -2,6 +2,7 @@
 from contextlib import closing
 from datetime import datetime
 import base64
+import os
 import secrets
 import sqlite3
 import threading
@@ -101,7 +102,10 @@ def page(settings,view,params):
                           placeholders=include,placeholderCount=hidden))
 
 
-_decoders=threading.BoundedSemaphore(2)
+# OpenCV's Python IStreamReader callbacks cannot safely overlap across HTTP
+# requests. One native capture at a time, including creation and release.
+_decoders=threading.BoundedSemaphore(1)
+STREAM_LIMIT=2**31-1
 
 
 def _container(header):
@@ -117,7 +121,9 @@ def video_frame(path, *, quick=False):
     with _decoders, path.open('rb') as stream:
         header=stream.read(32)
         b.check(len(header)>=12 and _container(header),'不支持该视频容器或文件头不完整。')
-        if cv2.videoio_registry.hasBackend(cv2.CAP_FFMPEG):
+        # Keep 64-bit seeks out of the Python/C++ stream adapter on Windows.
+        # The interactive viewer uses the browser's own Range reader instead.
+        if os.fstat(stream.fileno()).st_size<=STREAM_LIMIT and cv2.videoio_registry.hasBackend(cv2.CAP_FFMPEG):
             stream.seek(0)
             try:
                 cap=cv2.VideoCapture(stream,cv2.CAP_FFMPEG,[cv2.CAP_PROP_N_THREADS,2])

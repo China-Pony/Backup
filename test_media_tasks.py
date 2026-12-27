@@ -159,6 +159,18 @@ class Background(ReleaseFixture):
             response=self.c.api(dict(op='videoPoster',id=self.aid,index=self.ids['DCIM/v.webm']))
         self.assertIsNone(response['data'])
 
+    def test_large_video_uses_browser_without_entering_stream_adapter(self):
+        request=dict(op='videoPoster',id=self.aid,index=self.ids['DCIM/v.webm'])
+        with patch('paged_library.STREAM_LIMIT',1),patch('paged_library.video_frame') as worker:
+            self.assertIsNone(self.c.api(request)['data'])
+            worker.assert_not_called()
+        with patch('paged_library.STREAM_LIMIT',1),patch('cv2.VideoCapture') as capture, \
+                patch('cv2.videoio_registry.hasBackend',return_value=False):
+            import paged_library
+            with self.assertRaises(ValueError):
+                paged_library.video_frame(self.live/'DCIM/v.webm',quick=True)
+            capture.assert_not_called()
+
     def test_tiles_revalidate_and_skip_changed_originals(self):
         self.action('begin',mode='warm')
         self.wait()
